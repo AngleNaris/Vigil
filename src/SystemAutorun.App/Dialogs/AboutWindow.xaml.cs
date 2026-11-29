@@ -40,6 +40,25 @@ public partial class AboutWindow : ToolWindow
     {
         _ = sender;
         _ = e;
+        var managerExe = Environment.GetEnvironmentVariable("SHADOW_MANAGER_EXE");
+        if (!string.IsNullOrWhiteSpace(managerExe) && File.Exists(managerExe))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = managerExe,
+                    Arguments = "--product vigil",
+                    UseShellExecute = false,
+                });
+                UpdateStatusText.Text = "已交由 THE SHADOW Manager 检查更新";
+                return;
+            }
+            catch
+            {
+                // Fall back to direct check if Manager launch fails.
+            }
+        }
         await RunCheckUpdateAsync();
     }
 
