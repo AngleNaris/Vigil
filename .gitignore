@@ -25,4 +25,10 @@ artifacts/
 TestResults/
 docs/visual/
 .workbuddy/
+.deepseek-harness/
+.zcode/
+.playwright-cli/
+.playwright-mcp/
+output/
+dist-release/
 agent-fatal.log

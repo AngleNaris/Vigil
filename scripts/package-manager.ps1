@@ -1,6 +1,7 @@
 ﻿param(
     [string]$OutDir = "C:\_MY_WORK\shadowstarter\dist-catalog",
-    [string]$ShadowPackExe = "C:\_MY_WORK\shadowstarter\src-tauri\target\release\shadow-pack.exe"
+    [string]$ShadowPackExe = "C:\_MY_WORK\shadowstarter\src-tauri\target\release\shadow-pack.exe",
+    [string]$PublishDirectory
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,15 +17,25 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     throw "无法从 Directory.Build.props 读取版本号"
 }
 
-$PublishOut = Join-Path $RepoRoot "artifacts\publish\win-x64-manager"
-New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "artifacts") | Out-Null
-if (Test-Path $PublishOut) {
-    Remove-Item -Recurse -Force $PublishOut
+$OwnPublishOut = [string]::IsNullOrWhiteSpace($PublishDirectory)
+$PublishOut = if ($OwnPublishOut) {
+    Join-Path $RepoRoot "artifacts\publish\win-x64-manager"
+} else {
+    [System.IO.Path]::GetFullPath($PublishDirectory)
 }
 
-& (Join-Path $PSScriptRoot "publish-native.ps1") -OutputDirectory $PublishOut
-if ($LASTEXITCODE -ne 0) {
-    throw "publish-native.ps1 失败 (exit=$LASTEXITCODE)"
+if ($OwnPublishOut) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "artifacts") | Out-Null
+    if (Test-Path $PublishOut) {
+        Remove-Item -Recurse -Force $PublishOut
+    }
+
+    & (Join-Path $PSScriptRoot "publish-native.ps1") -OutputDirectory $PublishOut
+    if ($LASTEXITCODE -ne 0) {
+        throw "publish-native.ps1 失败 (exit=$LASTEXITCODE)"
+    }
+} elseif (-not (Test-Path (Join-Path $PublishOut "Vigil.exe"))) {
+    throw "指定的 PublishDirectory 中未找到 Vigil.exe: $PublishOut"
 }
 
 $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("vigil-mgr-" + [Guid]::NewGuid().ToString("N"))
@@ -73,5 +84,5 @@ try {
     }
 } finally {
     if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-    if (Test-Path $PublishOut) { Remove-Item -Recurse -Force $PublishOut }
+    if ($OwnPublishOut -and (Test-Path $PublishOut)) { Remove-Item -Recurse -Force $PublishOut }
 }
