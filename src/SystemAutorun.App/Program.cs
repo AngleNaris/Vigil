@@ -107,7 +107,7 @@ public static class Program
             var plusIdx = info.IndexOf('+');
             return plusIdx > 0 ? info[..plusIdx] : info;
         }
-        return Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.1";
+        return Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.2";
     }
 
     private static bool CanEnsureStandardWorkspace()
