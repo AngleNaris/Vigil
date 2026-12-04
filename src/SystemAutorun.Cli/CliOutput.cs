@@ -21,6 +21,11 @@ public static class CliOutput
         }
         if (envelope.Revision is not null) { await output.WriteLineAsync($"revision: {envelope.Revision}"); }
         if (envelope.OperationId is not null) { await output.WriteLineAsync($"operationId: {envelope.OperationId}{(envelope.Replayed ? " (replayed)" : "")}"); }
+        if (envelope.Ok && envelope.Data is Core.Models.StartupRebuildPreview preview)
+        {
+            await WriteRebuildPreviewAsync(output, preview);
+            return;
+        }
         if (envelope.Ok && envelope.Data is Core.Models.ExceptionLogSnapshot exceptions)
         {
             await output.WriteLineAsync($"legacy exceptions | captured: {exceptions.CapturedAt:O} | source files: {exceptions.SourceCount} | entries: {exceptions.Entries.Count} | truncated: {exceptions.Truncated}");

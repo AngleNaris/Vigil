@@ -28,7 +28,8 @@ public sealed class CliContextHelpTests
         Assert.True(document.RootElement.GetProperty("ok").GetBoolean());
         Assert.Equal(text.ToString().TrimEnd(), document.RootElement.GetProperty("data").GetProperty("text").GetString());
         Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("operationId").ValueKind);
-        Assert.Contains("Usage: vigil [--root DIR] " + command, text.ToString());
+        var prefix = command is "startup boot uninstall" or "startup rebuild-preview" ? "Usage: vigil " : "Usage: vigil [--root DIR] ";
+        Assert.Contains(prefix + command, text.ToString());
         Assert.Empty(error.ToString());
     }
 

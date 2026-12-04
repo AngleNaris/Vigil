@@ -96,6 +96,11 @@ if ($LASTEXITCODE -ne 0 -or -not $snapshot.ok) { throw '读取配置失败，不
 
 现有未决或不可读提示会封锁 prepare/set。set 在交换前保留操作 ID，并向 stderr 输出，即使使用 `--json` 也是如此。超时、取消、断线或 unknown 后保存原 ID，查询 `operation show ID`；不要换 ID、重新准备、清档或盲重放。历史完成、当前状态匹配和查询本身都不解除未决封锁。资格仅针对当前服务端包的固定 GUI、当前主体与 root；包清单完整性不是发布者认证。
 
+`vigil startup boot uninstall --yes --json` 在已提升权限的终端移除 Vigil 自己的 Boot 任务。已不存在时返回成功和 `removed=false`。
+
+`vigil startup list --state managed --json` 只返回本配置纳管的启动项，先筛选再应用条数限制。
+`vigil startup rebuild-preview --file proposed.json --json` 可以离线复核显式提交的重建参数。JSON 接受 `target`、`arguments` 和 `workingDirectory`。返回值含规范化输入、摘要及 `targetAvailability: not_checked`。此步骤不读取目标文件，也不修改启动项。
+
 `startup inspect` 和 `startup adopt` 同样需要真实清单选中项，而不是编造来源/路径/摘要。inspect 只读；adopt 只写纳管任务配置，不禁用原生或其他 root 的启动入口，明确确认也不代表获得独占启动权。
 
 ## GUI 与 CLI 的当前覆盖
@@ -113,12 +118,12 @@ if ($LASTEXITCODE -ne 0 -or -not $snapshot.ok) { throw '读取配置失败，不
 | 启动项元数据与纳管 | 清单、复核、原生槽只读观察及纳管表单 | `startup list/inspect/adopt`、`startup operation inspect`；后者只诊断既有操作。 |
 | 启动项禁用、恢复、重建 | 当前受保护入口未开放；旧禁用/恢复命令被阻断 | 无 `startup disable/restore/rebuild` CLI 路由，不因存在底层实现而宣称可用。 |
 | 本应用登录自启 | 共享准备/确认/未决结果工具 | `startup self status/prepare/set` 已接通；没有 enable/disable 别名。 |
-| 系统 Boot 任务 | 保留既有管理员 Helper 菜单，本轮未执行或迁移 | 只有 `startup boot status`；无 CLI install/uninstall 写入口。既有桌面入口不构成新增 CLI 写入口授权。 |
+| 系统 Boot 任务 | 保留既有管理员 Helper 菜单，本轮未执行或迁移 | `startup boot status` 查询状态，`startup boot uninstall --yes` 从已提升权限的终端卸载固定任务。安装沿用桌面端。 |
 | 自动恢复暂停 | 当前状态、准备、明确确认与原回执查询 | `recovery state/resume`；未决状态保留原 ID，离线/孤立提示清单仍有缺口。 |
 | 后台与诊断 | 托盘、系统诊断与后台生命周期 | `daemon status/start/stop`、`doctor`、`operation show`；stop 不停止工作负载。 |
 | 外观与窗口 | 深浅色、窗口大小、tab、动效、托盘显示 | 纯展示行为不模拟为 CLI 命令。 |
 
-[原始架构目标](<architecture.md#cli-与共享数据契约g1-r1-已批准>)中的目标表不是已注册命令表。当前原生写保护和验收缺口以[验证账本](<../verification.md>)为准；本轮不开放新的 startup/Boot 写入口。
+[原始架构目标](<architecture.md#cli-与共享数据契约g1-r1-已批准>)中的目标表不是已注册命令表。当前原生写保护和验收缺口以[验证账本](<../verification.md>)为准；普通启动项的原生写入仍未开放。
 
 ## 超时、取消与退出码
 

@@ -226,7 +226,7 @@ public sealed class SelfStartupCliTests
         Assert.False(prepared.Confirmed); Assert.True(prepared.Enabled);
         var result = await Run(new(_ => new Fake(_ => Task.FromResult(Preparation(host)))), host.Paths.RootDirectory, ["startup", "self", "prepare", "enable"], json: false);
         Assert.Equal(0, result.Exit); Assert.Contains("NOT confirmation/ownership/CAS", result.Text); Assert.Contains("JSON.data", result.Text);
-        Assert.Contains("stderr BEFORE exchange", CliApplication.HelpText); Assert.Contains("never substitute a new ID", CliApplication.HelpText); Assert.Contains("Boot writes stay closed", CliApplication.HelpText);
+        Assert.Contains("stderr BEFORE exchange", CliApplication.HelpText); Assert.Contains("never substitute a new ID", CliApplication.HelpText); Assert.Contains("Self registration cannot change Boot", CliApplication.HelpText);
     }
 
     private static AgentResponse Preparation(Host host) => new("prepare", true, host.Owned.Request() with { Confirmed = false }, RootId: AgentProtocol.ForRoot(host.Paths.RootDirectory).RootId);

@@ -53,9 +53,11 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         new("logs sources", "log-sources"), new("logs path", "configuration"),
         new("logs exceptions", "exception-logs"), new("logs", "logs"),
         new("startup list", "startup-list"),
+        new("startup rebuild-preview", null, PayloadType: typeof(StartupRebuildInput)),
         new("startup inspect", "startup-inspect", true, typeof(StartupInspectionRequest), Revision: true),
         new("startup adopt", "startup-adopt", true, typeof(StartupAdoptionRequest), Revision: true, Confirmation: true),
         new("startup self status", "startup-self-status"), new("startup boot status", "startup-boot-status"),
+        new("startup boot uninstall", null, Confirmation: true),
         new("startup self prepare", "startup-self-prepare", true),
         new("startup self set", "startup-self-set", PayloadType: typeof(SelfStartupMutationRequest), Confirmation: true),
     ];
@@ -116,6 +118,10 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
             if (result.Option("level") is { } level && !new[] { "warning", "error", "critical" }.Contains(level, StringComparer.OrdinalIgnoreCase))
             { throw new ArgumentException("Exception --level must be warning, error or critical."); }
         }
+        if (route.Key == "startup boot uninstall" && options.Keys.Any(key => key is not ("yes" or "json" or "non-interactive")))
+        { throw new ArgumentException("Machine-wide boot removal accepts --yes, --json and --non-interactive only."); }
+        if (route.Key == "startup rebuild-preview" && options.Keys.Any(key => key is not ("file" or "json" or "timeout" or "non-interactive")))
+        { throw new ArgumentException("Local rebuild preview accepts --file, --json, --timeout and --non-interactive only."); }
         if (route.Key == "startup self prepare")
         {
             if (result.Name is not ("enable" or "disable") || options.Keys.Any(key => key is not ("root" or "json" or "timeout" or "non-interactive")))

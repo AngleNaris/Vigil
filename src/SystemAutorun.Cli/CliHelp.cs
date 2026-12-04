@@ -31,7 +31,8 @@ internal static class CliHelp
         var text = new StringBuilder().AppendLine($"vigil {topic}");
         if (route is not null)
         {
-            text.AppendLine("Usage: vigil [--root DIR] " + Usage(route));
+            var prefix = IsLocalStartupCommand(topic) ? "Usage: vigil " : "Usage: vigil [--root DIR] ";
+            text.AppendLine(prefix + Usage(route));
             text.AppendLine(Details(route.Key));
             if (route.Revision)
             {
@@ -60,18 +61,22 @@ internal static class CliHelp
         }
         if (topic == "startup" || topic.StartsWith("startup ", StringComparison.Ordinal))
         {
-            text.AppendLine("Not implemented: startup disable/restore/rebuild and startup boot install/uninstall. Self changes use prepare + set, not enable/disable aliases.");
+            text.AppendLine("Not implemented: startup disable/restore/rebuild and startup boot install. Self changes use prepare + set, not enable/disable aliases.");
         }
         if (topic == "config")
         {
             text.AppendLine("Configuration YAML schema & AI workflow: run vigil help skill.");
         }
-        text.AppendLine("Global: --root DIR --json --timeout SECONDS (>0..600, default 30) --non-interactive --help --version");
+        if (IsLocalStartupCommand(topic))
+        { text.AppendLine(topic == "startup boot uninstall" ? "Options: --yes --json --non-interactive --help" : "Options: --file PATH|- --json --timeout SECONDS --non-interactive --help"); }
+        else text.AppendLine("Global: --root DIR --json --timeout SECONDS (>0..600, default 30) --non-interactive --help --version");
         text.AppendLine("Help is local: no root resolution, stdin/file reads, Agent connection, daemon start or UAC. Quote names with spaces; -- ends option parsing.");
         text.AppendLine("Exit: 0 success; 1 execution/partial failure; 2 input; 3 connection/protocol; 4 permission/confirmation; 5 conflict; 6 timeout/cancel/unknown. Ctrl+C ends watch/follow with 0.");
         text.AppendLine("Use vigil help COMMAND, vigil help skill (AI skill & config schema), or vigil --help.");
         return text.ToString().TrimEnd();
     }
+
+    private static bool IsLocalStartupCommand(string topic) => topic is "startup boot uninstall" or "startup rebuild-preview";
 
     private static string Usage(CliRoute route)
     {
@@ -124,12 +129,14 @@ internal static class CliHelp
         "daemon stop" => "Stops monitoring, NOT managed workloads. A consumed shutdown receipt does not prove the current Agent stopped.",
         "operation show" => "Queries the original operation receipt in the same root. Historical completion is not current native state and never clears self/recovery pending hints. This legacy query may acquire the workspace lease and clean orphan journal temporary files; startup operation inspect has a separate strictly read-only diagnostic contract.",
         "doctor" => "Returns current diagnostic checks and real failures through the existing Agent; use --json for full data.",
-        "startup list" => "Options: --scope all|user|machine; --type all|registry|shortcut; --state all|active|disabled; --search TEXT; --limit 1..200. active means configured, not running. revision describes managed configuration, NOT global Windows startup CAS. Preserve errors, unknown counts and truncation.",
+        "startup boot uninstall" => @"Remove only the fixed Windows task \Vigil\Boot. Requires an already elevated console and --yes. An absent task succeeds with removed=false. No UAC dialog is opened.",
+        "startup rebuild-preview" => "Validate explicit target, arguments and workingDirectory offline. Returns normalized input and inputDigest; target availability stays not_checked.",
+        "startup list" => "Options: --scope all|user|machine; --type all|registry|shortcut; --state all|active|disabled|managed; managed selects entries tracked by this configuration before the result limit; --search TEXT; --limit 1..200. active means configured, not running. revision describes managed configuration, NOT global Windows startup CAS. Preserve errors, unknown counts and truncation.",
         "startup inspect" => "Read-only. --native opts into schema 2 fixed-slot observations for disabled shortcuts; default is schema 1 metadata review. Build source/name/isDisabled/metadataDigest from one selected startup list entry; use that list's revision. Digest/present slots are not historical identity or write authority. Unknown observations keep diagnostic data with nonzero exit. No --yes/--operation-id; native actions remain blocked.",
         "startup adopt" => "JSON contains expectedEntry (complete selected startup list entry) and task (reviewed task-add form). Rechecks metadata and writes ONLY this root's task configuration; no native changes or explicit execution. --yes acknowledges possible duplicate launch by independent launchers, not exclusive ownership. Re-read/review conflicts, never auto-retry.",
         "startup self status" or "startup boot status" => "Read-only global registration metadata, not binary trust, actual launch or workload liveness. Self enabled remains unknown; boot enabled is the Scheduler setting. No --yes or writes.",
         "startup self prepare" => "Read-only point-in-time preparation for enable or disable. Requires no file/revision/confirmation/operation ID. Save ONLY fresh JSON.data; review enabled/context/fingerprint before self set. Existing/unreadable local pending hints block preparation. Integrity checks are not publisher certification.",
-        "startup self set" => "Consumes ONLY reviewed JSON.data from fresh startup self prepare; there is no safe fabricated template. Strict schema 1 requires enabled, confirmed, targetContextId and expectedRegistration (no unknown/duplicate/case-aliased/missing fields). File confirmation never substitutes for this invocation's --yes. Only the current server package's fixed GUI/current actor/root may qualify; no arbitrary exe/key/SID. No auto-prepare, refresh, retry, daemon/UAC or target launch. Existing/unreadable pending hints block submission; never clear or replay them to retry. Reserves the shared pending hint and prints its admitted operation ID on stderr before exchange, also with --json. After timeout/disconnect/unknown retain that ID and query operation show; queries/replay/matching state never clear the hint. Historical success is not current native state; Boot writes stay closed.",
+        "startup self set" => "Consumes ONLY reviewed JSON.data from fresh startup self prepare; there is no safe fabricated template. Strict schema 1 requires enabled, confirmed, targetContextId and expectedRegistration (no unknown/duplicate/case-aliased/missing fields). File confirmation never substitutes for this invocation's --yes. Only the current server package's fixed GUI/current actor/root may qualify; no arbitrary exe/key/SID. No auto-prepare, refresh, retry, daemon/UAC or target launch. Existing/unreadable pending hints block submission; never clear or replay them to retry. Reserves the shared pending hint and prints its admitted operation ID on stderr before exchange, also with --json. After timeout/disconnect/unknown retain that ID and query operation show; queries/replay/matching state never clear the hint. Historical success is not current native state; Self registration cannot change Boot.",
         "startup operation inspect" => "Strictly read-only diagnostic of an existing startup-disable UUIDv7; no replay, native writes, finalization or mutation flags. Exit 0 means complete diagnostic, NOT original success/authority. Unknown/busy/timeout/cancel: 6; missing/unverifiable: 1; permission: 4. Retain partial data when supplied; never upgrade unknown or infer write eligibility.",
         _ => throw new InvalidOperationException($"Missing help for {key}."),
     };

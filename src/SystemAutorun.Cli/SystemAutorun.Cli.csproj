@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <ProjectReference Include="..\SystemAutorun.Windows\SystemAutorun.Windows.csproj" />
     <ProjectReference Include="..\SystemAutorun.Core\SystemAutorun.Core.csproj" />
   </ItemGroup>
 </Project>

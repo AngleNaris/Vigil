@@ -316,6 +316,7 @@ try {
         'cli\vigil.deps.json',
         'cli\vigil.runtimeconfig.json',
         'cli\SystemAutorun.Core.dll',
+        'cli\SystemAutorun.Windows.dll',
         'runtime\Vigil.Agent.exe',
         'runtime\Vigil.Agent.dll',
         'runtime\Vigil.Agent.deps.json',

@@ -11,7 +11,7 @@ public sealed record StartupListQuery(string Scope = "all", string Kind = "all",
     {
         var scope = Normalize(Scope, "scope", "all", "user", "machine");
         var kind = Normalize(Kind, "type", "all", "registry", "shortcut");
-        var state = Normalize(State, "state", "all", "active", "disabled");
+        var state = Normalize(State, "state", "all", "active", "disabled", "managed");
         if (Limit is < 1 or > 200) { throw new ArgumentException("Startup --limit must be 1..200."); }
         if (Search is { } text && (text.Length > 256 || text.Any(char.IsControl)))
         { throw new ArgumentException("Startup --search must be at most 256 characters without control characters."); }
@@ -29,7 +29,7 @@ public sealed record StartupListQuery(string Scope = "all", string Kind = "all",
     public bool Matches(StartupEntry entry)
     {
         return IncludesSource(entry.Source)
-            && (State == "all" || (State == "disabled") == entry.IsDisabled)
+            && (State switch { "active" => !entry.IsDisabled, "disabled" => entry.IsDisabled, "managed" => entry.IsManaged, _ => true })
             && (string.IsNullOrEmpty(Search) || new[] { entry.Source, entry.Name, entry.Origin, entry.Target,
                 entry.RawCommand, entry.Arguments, entry.ManagedTask }.Any(value => value?.Contains(Search, StringComparison.OrdinalIgnoreCase) == true));
     }

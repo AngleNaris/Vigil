@@ -23,8 +23,10 @@ public sealed partial class CliApplication
 {
     private readonly Func<string, ICliTransport> _connect;
     private readonly Func<ProjectPaths, CancellationToken, Task> _start;
-    public CliApplication(Func<string, ICliTransport>? connect = null, Func<ProjectPaths, CancellationToken, Task>? startDaemon = null)
+    private readonly Func<bool>? _uninstallBoot;
+    public CliApplication(Func<string, ICliTransport>? connect = null, Func<ProjectPaths, CancellationToken, Task>? startDaemon = null, Func<bool>? uninstallBoot = null)
     {
+        _uninstallBoot = uninstallBoot;
         _connect = connect ?? (root => new PipeTransport(new AgentClient(root)));
         _start = startDaemon ?? ((paths, token) =>
         {
@@ -53,6 +55,23 @@ public sealed partial class CliApplication
                 return 0;
             }
             var timeout = TimeSpan.FromSeconds(parsed.TimeoutSeconds);
+            if (parsed.Route.Key == "startup rebuild-preview")
+            {
+                var source = await ReadInputWithTimeoutAsync(token => ReadInputAsync(parsed.Option("file")!, input, token), timeout, cancellationToken);
+                var options = new JsonSerializerOptions(AgentProtocol.JsonOptions) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false };
+                var proposed = JsonSerializer.Deserialize<StartupRebuildInput>(source, options) ?? throw new ArgumentException("Expected a rebuild input object.");
+                var preview = StartupRebuildInputPolicy.Preview(proposed);
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true, preview, null, null, null, null));
+                return 0;
+            }
+            if (parsed.Route.Key == "startup boot uninstall")
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var removed = (_uninstallBoot ?? throw new InvalidOperationException("The Windows CLI host is required."))();
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    new { installed = false, removed }, null, null, DateTimeOffset.UtcNow, null));
+                return 0;
+            }
             var paths = ProjectPaths.Resolve(parsed.Option("root"));
             var endpoint = AgentProtocol.ForRoot(paths.RootDirectory);
             rootId = endpoint.RootId;
@@ -598,8 +617,10 @@ public sealed partial class CliApplication
           logs [--task NAME | --source ID] [--level LEVEL] [--since ISO_WITH_OFFSET]
                [--tail 1..200] [--from-start | --cursor TOKEN] [--follow --interval SECONDS --count PAGES]
                [--export NEW_LOCAL_FILE]
+          startup boot uninstall --yes [--json]   Remove the Vigil Boot task from an elevated console.
+          startup rebuild-preview --file PATH|- [--json]  (offline lexical validation)
           startup list [--scope all|user|machine] [--type all|registry|shortcut]
-                       [--state all|active|disabled] [--search TEXT] [--limit 1..200]
+                       [--state all|active|disabled|managed] [--search TEXT] [--limit 1..200]
           startup operation inspect UUIDv7 [--json]
             Read-only diagnostic via an already-running Agent. No daemon start/UAC/replay or native writes.
             0: complete diagnostic, NOT original success or authority; 6: unknown/busy; 1: missing/unverified/incomplete.
@@ -674,7 +695,7 @@ public sealed partial class CliApplication
         unknown/duplicate/case-aliased/missing fields are rejected. File confirmation never substitutes
         for this invocation's --yes. Set never prepares/refreshes inputs, retries, starts daemon or UAC.
         Only the current server package's fixed GUI/current actor/root can qualify; no exe/key/SID inputs.
-        Package-list integrity is not publisher certification. No target is launched; Boot writes stay closed.
+        Package-list integrity is not publisher certification. No target is launched; Self registration cannot change Boot. Use startup boot uninstall for removal.
         Self set durably reserves its operationId with the GUI's same-root recovery hint, then prints it on
         stderr BEFORE exchange (also with --json), not admission proof. Existing/unreadable hints block
         self prepare/set before connection; status and operation show stay read-only. Rejected input and
@@ -691,7 +712,7 @@ public sealed partial class CliApplication
         exit 5/startup_entry_changed; re-read and review, never auto-retry. It performs no native writes
         or execution calls; existing automatic policies can still run tasks. Native/other-root launchers
         remain independent: --yes acknowledges possible duplicate launch, not exclusive ownership.
-        Pending parity (NOT claimed implemented): startup disable/restore/rebuild, boot install/uninstall,
+        Pending parity (NOT claimed implemented): startup disable/restore/rebuild, boot install,
         system log provider adapters and offline/orphan recovery hint inventory.
         GUI self, shared logs and remote RPC are wired; implementation coverage is not complete GUI/CLI acceptance.
 
