@@ -55,7 +55,7 @@ public sealed class BootTaskScheduler
     public BootTaskInstallResult Install(string agentPath, string rootDirectory)
     {
         agentPath = ValidateExecutable(agentPath);
-        rootDirectory = ValidateRoot(rootDirectory);
+        rootDirectory = BootConfigurationStore.RequireDeployedRoot(rootDirectory);
         var arguments = BuildAgentArguments(rootDirectory);
 
         dynamic service = Connect();
@@ -267,20 +267,6 @@ public sealed class BootTaskScheduler
         {
             throw new UnauthorizedAccessException(
                 "The boot task executable must be the protected Vigil Agent installation.");
-        }
-
-        return fullPath;
-    }
-
-    private static string ValidateRoot(string path)
-    {
-        var fullPath = Path.GetFullPath(path);
-        if (!string.Equals(fullPath, BootConfigurationStore.RootDirectory, StringComparison.OrdinalIgnoreCase)
-            || !Directory.Exists(fullPath)
-            || !File.Exists(Path.Combine(fullPath, "autorun.yaml")))
-        {
-            throw new UnauthorizedAccessException(
-                "The boot task root must be the protected Vigil ProgramData directory.");
         }
 
         return fullPath;

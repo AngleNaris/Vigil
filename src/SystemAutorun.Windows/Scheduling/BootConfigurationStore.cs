@@ -29,6 +29,60 @@ public sealed class BootConfigurationStore
         ProductDirectoryName,
         BootDirectoryName);
 
+    public static string RequireDeployedRoot(string? requested)
+    {
+        if (string.IsNullOrWhiteSpace(requested) || !Path.IsPathFullyQualified(requested)
+            || !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(requested)), RootDirectory,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedAccessException("Boot execution requires the deployed Vigil ProgramData configuration.");
+        }
+
+        var boot = new DirectoryInfo(RootDirectory);
+        RequireProtectedInput(boot.Parent!);
+        RequireProtectedInput(boot);
+        RequireProtectedInput(new FileInfo(Path.Combine(boot.FullName, "autorun.yaml")));
+        try { RequireProtectedInput(new FileInfo(Path.Combine(boot.FullName, "autorun.overrides.json"))); }
+        catch (FileNotFoundException) { /* Overrides are optional. */ }
+        return boot.FullName;
+    }
+
+    internal static void RequireProtectedInput(FileSystemInfo input)
+    {
+        var attributes = File.GetAttributes(input.FullName);
+        if ((attributes & FileAttributes.ReparsePoint) != 0
+            || ((attributes & FileAttributes.Directory) != 0) != (input is DirectoryInfo))
+        {
+            throw new UnauthorizedAccessException("Unexpected boot input type or reparse point.");
+        }
+
+        const AccessControlSections sections = AccessControlSections.Access | AccessControlSections.Owner;
+        FileSystemSecurity security = input is DirectoryInfo directory
+            ? directory.GetAccessControl(sections) : ((FileInfo)input).GetAccessControl(sections);
+        RequireTrustedDescriptor(new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0));
+    }
+
+    internal static void RequireTrustedDescriptor(RawSecurityDescriptor descriptor)
+    {
+        static bool Trusted(SecurityIdentifier? sid) => sid is not null
+            && (sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid));
+        const FileSystemRights mutations = FileSystemRights.Write | FileSystemRights.Delete
+            | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        if (!Trusted(descriptor.Owner) || descriptor.DiscretionaryAcl is null)
+        {
+            throw new UnauthorizedAccessException("Boot input requires a trusted owner and a discretionary ACL.");
+        }
+        foreach (GenericAce entry in descriptor.DiscretionaryAcl)
+        {
+            if (entry is QualifiedAce { AceQualifier: AceQualifier.AccessDenied }) { continue; }
+            if (entry is not QualifiedAce { AceQualifier: AceQualifier.AccessAllowed } allow
+                || (!Trusted(allow.SecurityIdentifier) && (allow.AccessMask & ((int)mutations | 0x50000000)) != 0))
+            {
+                throw new UnauthorizedAccessException("Boot input grants modification rights outside SYSTEM and Administrators.");
+            }
+        }
+    }
+
     public static string ResolveTrustedAgentPath()
     {
         var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Vigil.Agent.exe"));
@@ -165,6 +219,9 @@ public sealed class BootConfigurationStore
             directory.Create(security);
         }
 
+        // Changing the ACL on a pre-existing writable directory cannot revoke
+        // handles already opened by other users. Reject it rather than adopt it.
+        RequireProtectedInput(directory);
         directory.Refresh();
         if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
         {
@@ -317,6 +374,19 @@ public sealed class BootConfigurationStore
         try
         {
             File.Copy(source, temporaryPath);
+            // Install the validated ACL on the unpublished file. A copied file's
+            // owner may otherwise be the individual installing administrator.
+            var security = new FileSecurity();
+            var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            security.SetOwner(administrators);
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            foreach (var principal in new[] { administrators, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+            {
+                security.AddAccessRule(new FileSystemAccessRule(principal, FileSystemRights.FullControl, AccessControlType.Allow));
+            }
+            var file = new FileInfo(temporaryPath);
+            file.SetAccessControl(security);
+            RequireProtectedInput(file);
             File.Move(temporaryPath, destination, overwrite: true);
         }
         finally

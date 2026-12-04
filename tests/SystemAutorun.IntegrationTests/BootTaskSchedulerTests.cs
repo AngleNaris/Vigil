@@ -18,6 +18,35 @@ public sealed class BootTaskSchedulerTests
         Assert.Equal(expected, BootTaskScheduler.MapState(value));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData(@"C:\Users\Public\Vigil")]
+    public void BootCannotFallBackToAnOrdinaryWorkspace(string? root)
+    {
+        Assert.Throws<UnauthorizedAccessException>(() => BootConfigurationStore.RequireDeployedRoot(root));
+    }
+
+    [Fact]
+    public void AcceptsAdminOwnedBootConfigurationWithReadOnlyUsers()
+    {
+        var descriptor = new System.Security.AccessControl.RawSecurityDescriptor("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)");
+        BootConfigurationStore.RequireTrustedDescriptor(descriptor);
+    }
+
+    [Theory]
+    [InlineData("O:BUD:P(A;;FA;;;SY)")]
+    [InlineData("O:BAD:P(A;;FW;;;BU)")]
+    [InlineData("O:BAD:P(A;;WD;;;BU)")]
+    [InlineData("O:BAD:P(A;;DC;;;BU)")]
+    [InlineData("O:BAD:P(A;;GW;;;AU)")]
+    public void RejectsNonAdministrativeControlOfBootInputs(string sddl)
+    {
+        var descriptor = new System.Security.AccessControl.RawSecurityDescriptor(sddl);
+        Assert.Throws<UnauthorizedAccessException>(() => BootConfigurationStore.RequireTrustedDescriptor(descriptor));
+    }
+
     [Fact]
     public void QuotesBootAgentRootAsOneArgument()
     {

@@ -13,7 +13,10 @@ AgentEndpoint endpoint;
 try
 {
     arguments = AgentArguments.Parse(args);
-    paths = ProjectPaths.Resolve(arguments.RootDirectory);
+    var root = arguments.BootMode
+        ? SystemAutorun.Windows.Scheduling.BootConfigurationStore.RequireDeployedRoot(arguments.RootDirectory)
+        : arguments.RootDirectory;
+    paths = ProjectPaths.Resolve(root);
     endpoint = AgentProtocol.ForRoot(paths.RootDirectory);
 }
 catch (Exception exception)
