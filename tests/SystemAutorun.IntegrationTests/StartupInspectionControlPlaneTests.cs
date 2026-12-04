@@ -38,9 +38,9 @@ public sealed partial class StartupInspectionControlPlaneTests
     }
 
     [Theory]
-    [InlineData("disabled-shortcut", "native_control_unavailable")] [InlineData("disabled-registry", "shortcut_required")]
+    [InlineData("disabled-shortcut", null)] [InlineData("disabled-registry", "shortcut_required")]
     [InlineData("unsupported", "entry_active")] [InlineData("managed", "entry_active")]
-    public async Task MetadataReviewNeverPromotesUnknownBackupsOrEntryErrorsToNativeAuthority(string state, string rebuildReason)
+    public async Task MetadataReviewNeverPromotesUnknownBackupsOrEntryErrorsToNativeAuthority(string state, string? rebuildReason)
     {
         var entry = state switch
         {

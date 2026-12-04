@@ -10,7 +10,7 @@ public sealed partial class StartupMutationAdapterTests
 {
     public static IEnumerable<object[]> ElevatedClosureCases()
     {
-        foreach (var command in new[] { "startup-disable", "startup-restore", "startup-rebuild" })
+        foreach (var command in new[] { "startup-unknown", "unknown-command", "INSTALL-BOOT" })
         foreach (var shape in new[] { "bare", "malformed", "legacy-options" }) { yield return [command, shape]; }
     }
 

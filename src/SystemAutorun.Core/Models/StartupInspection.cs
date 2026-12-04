@@ -58,8 +58,6 @@ public static class StartupInspectionPolicy
             entry.DisabledAt, entry.RequiresAdministrator, entry.CanModify, entry.ManagedTask,
         }, AgentProtocol.JsonOptions)));
 
-    // "reviewable" means eligible to enter the configuration-only adoption form, not permission
-    // to commit it. Native operations stay blocked until the separate write-safety gates close.
     public static IReadOnlyList<StartupInspectionAction> Describe(StartupEntry entry)
     {
         var admin = entry.Source is "HKLM" or "HKLM-WOW64" or "Common Startup";
@@ -69,12 +67,12 @@ public static class StartupInspectionPolicy
         return
         [
             new("adopt", adoptionReason is null ? "reviewable" : "blocked", adoptionReason, false),
-            new("disable", entry.IsDisabled ? "not_applicable" : "blocked",
-                entry.IsDisabled ? "entry_disabled" : unreadable ? "entry_unreadable" : "native_control_unavailable", admin),
-            new("restore", entry.IsDisabled ? "blocked" : "not_applicable",
-                entry.IsDisabled ? "native_control_unavailable" : "entry_active", admin),
-            new("rebuild", !entry.IsDisabled || entry.Source is not ("Startup" or "Common Startup") ? "not_applicable" : "blocked",
-                !entry.IsDisabled ? "entry_active" : entry.Source is not ("Startup" or "Common Startup") ? "shortcut_required" : "native_control_unavailable", admin),
+            new("disable", entry.IsDisabled ? "not_applicable" : unreadable ? "blocked" : "available",
+                entry.IsDisabled ? "entry_disabled" : unreadable ? "entry_unreadable" : null, admin),
+            new("restore", entry.IsDisabled ? "available" : "not_applicable",
+                entry.IsDisabled ? null : "entry_active", admin),
+            new("rebuild", !entry.IsDisabled || entry.Source is not ("Startup" or "Common Startup") ? "not_applicable" : "available",
+                !entry.IsDisabled ? "entry_active" : entry.Source is not ("Startup" or "Common Startup") ? "shortcut_required" : null, admin),
         ];
     }
 }

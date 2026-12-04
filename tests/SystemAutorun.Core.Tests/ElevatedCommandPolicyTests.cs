@@ -9,11 +9,13 @@ public sealed class ElevatedCommandPolicyTests
     [InlineData("install-boot")]
     [InlineData("uninstall-boot")]
     [InlineData("start-boot")]
-    public void ExistingBootCommandsRemainSupported(string command) => Assert.True(ElevatedCommandPolicy.IsSupported(command));
+    [InlineData("startup-disable")]
+    [InlineData("startup-restore")]
+    [InlineData("startup-rebuild")]
+    public void ExistingBootAndStartupCommandsRemainSupported(string command) => Assert.True(ElevatedCommandPolicy.IsSupported(command));
 
     [Theory]
     [InlineData(null)] [InlineData("")] [InlineData(" ")]
-    [InlineData("startup-disable")] [InlineData("startup-restore")] [InlineData("startup-rebuild")]
     [InlineData("INSTALL-BOOT")] [InlineData("install-boot ")] [InlineData(" install-boot")]
     [InlineData("install-boot\0")] [InlineData("install-boot\r\n")] [InlineData("unknown")]
     public void UnsupportedCommandsCannotEnterTheElevatedWorkflow(string? command)

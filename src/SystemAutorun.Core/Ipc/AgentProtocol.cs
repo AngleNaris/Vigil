@@ -48,12 +48,17 @@ public static class AgentProtocol
 
     public static bool IsConfigurationMutation(string command) => command.ToLowerInvariant() is
         "settings-set" or "settings-patch" or "remote-upsert" or "remote-add" or "remote-update" or "remote-remove"
-        or "task-add" or "task-update" or "task-reorder" or "task-remove" or "task-monitor" or "task-enable" or "task-automation" or "configuration-apply" or "startup-adopt";
+        or "task-add" or "task-update" or "task-reorder" or "task-remove" or "task-monitor" or "task-enable" or "task-automation"
+        or "configuration-apply" or "startup-adopt"
+        or "alerts-set" or "alerts-host-set" or "alerts-host-clear" or "alerts-task-set" or "alerts-task-clear"
+        or "auto-restart-toggle" or "auto-restart-add" or "auto-restart-update" or "auto-restart-upsert" or "auto-restart-remove" or "auto-restart-rule-toggle";
 
     // Wire operation-ID classification, NOT a promise of generic dispatcher wrapping.
     // self-set uses the context-aware self pipeline on the exact shared Journal once.
     public static bool IsMutation(string command) => IsConfigurationMutation(command)
-        || command.ToLowerInvariant() is "start" or "stop" or "restart" or "start-missing" or "start-on-app-launch" or "recovery-resume" or "shutdown" or "startup-self-set" or "auto-restart-run";
+        || command.ToLowerInvariant() is "start" or "stop" or "restart" or "start-missing" or "start-on-app-launch"
+        or "recovery-resume" or "shutdown" or "startup-self-set" or "startup-self-toggle"
+        or "startup-disable" or "startup-restore" or "startup-rebuild" or "auto-restart-run";
 
     public static string NewOperationId() => Guid.CreateVersion7().ToString("N");
 

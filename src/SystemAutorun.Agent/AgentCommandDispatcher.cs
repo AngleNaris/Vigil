@@ -21,6 +21,7 @@ internal sealed class AgentCommandDispatcher
     private readonly SystemAutorun.Core.Services.IStartupOperationInspectionReader _startupOperations;
     private readonly AgentStartupRegistrationService _startupRegistration;
     private readonly SystemAutorun.Windows.Startup.SelfStartupRegistrationService _selfRegistration;
+    private readonly Func<bool, string, object>? _selfToggle;
     private readonly AgentAutoRestartWorker? _autoRestart;
     private readonly string _selfRootId;
     private int _selfPreparationActive;
@@ -43,10 +44,13 @@ internal sealed class AgentCommandDispatcher
         SystemAutorun.Windows.Startup.SelfStartupRegistrationService? selfRegistration = null,
         AgentRemoteHostMonitor? remoteMonitor = null,
         TimeProvider? clock = null,
-        AgentAutoRestartWorker? autoRestart = null)
+        AgentAutoRestartWorker? autoRestart = null,
+        SystemAutorun.Core.Services.IStartupMutator? startupMutator = null,
+        Func<bool, string, object>? selfToggle = null)
     {
         _errorObserver = errorObserver;
         _autoRestart = autoRestart;
+        _selfToggle = selfToggle;
         _orchestrator = orchestrator;
         _hostStatusReader = hostStatusReader;
         _workspace = workspace;
@@ -65,7 +69,8 @@ internal sealed class AgentCommandDispatcher
         _remoteHosts = new AgentRemoteHostService(workspace, remoteReader ?? new SshRemoteHostReader(), remoteMonitor, clock);
         _startup = new AgentStartupService(workspace,
             startupReader ?? new SystemAutorun.Windows.Startup.StartupSnapshotReader(workspace.Paths),
-            startupSlotReader ?? new SystemAutorun.Windows.Startup.StartupSlotEvidenceReader(workspace.Paths));
+            startupSlotReader ?? new SystemAutorun.Windows.Startup.StartupSlotEvidenceReader(workspace.Paths),
+            startupMutator);
         _startupRegistration = new AgentStartupRegistrationService(AgentProtocol.ForRoot(workspace.Paths.RootDirectory).RootDirectory,
             registrationReader ?? new SystemAutorun.Windows.Startup.StartupRegistrationReader());
         if (monitor is not null && monitor.GetSnapshot().InstanceId != _operations.InstanceId)
@@ -184,9 +189,37 @@ internal sealed class AgentCommandDispatcher
                     RequiredRevision(request), cancellationToken).ConfigureAwait(false),
                 "startup-adopt" => await _startup.AdoptAsync(RequiredName(request), RequiredStartupAdoption(request),
                     RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "startup-disable" => await _startup.DisableAsync(request.Name, OptionalPayload<StartupDisableRequest>(request),
+                    cancellationToken).ConfigureAwait(false),
+                "startup-restore" => await _startup.RestoreAsync(RequiredName(request), cancellationToken).ConfigureAwait(false),
+                "startup-rebuild" => await _startup.RebuildAsync(RequiredName(request), RequiredPayload<StartupRebuildInput>(request),
+                    cancellationToken).ConfigureAwait(false),
                 "startup-self-prepare" => await PrepareSelfAsync(request, cancellationToken).ConfigureAwait(false),
+                "startup-self-toggle" => ToggleSelfStartup(RequiredFlag(request)),
                 "startup-self-status" or "startup-boot-status" => await _startupRegistration.ReadAsync(
                     RequiredRegistrationKind(request), cancellationToken).ConfigureAwait(false),
+                "alerts-set" => await _workspace.SaveAlertSettingsAsync(
+                    RequiredPayload<ResourceAlertSettings>(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "alerts-host-set" => await _workspace.SetHostAlertOverrideAsync(
+                    RequiredName(request), RequiredPayload<HostAlertOverride>(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "alerts-host-clear" => await _workspace.ClearHostAlertOverrideAsync(
+                    RequiredName(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "alerts-task-set" => await _workspace.SetTaskAlertOverrideAsync(
+                    RequiredName(request), RequiredPayload<TaskAlertOverride>(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "alerts-task-clear" => await _workspace.ClearTaskAlertOverrideAsync(
+                    RequiredName(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "auto-restart-toggle" => await _workspace.SetAutoRestartEnabledAsync(
+                    RequiredFlag(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "auto-restart-add" => await _workspace.AddAutoRestartRuleAsync(
+                    RequiredPayload<AutoRestartRule>(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "auto-restart-update" => await _workspace.UpdateAutoRestartRuleAsync(
+                    RequiredPayload<AutoRestartRule>(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "auto-restart-upsert" => await _workspace.UpsertAutoRestartRuleAsync(
+                    RequiredPayload<AutoRestartRule>(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "auto-restart-remove" => await _workspace.RemoveAutoRestartRuleAsync(
+                    RequiredName(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
+                "auto-restart-rule-toggle" => await _workspace.SetAutoRestartRuleEnabledAsync(
+                    RequiredName(request), RequiredFlag(request), RequiredRevision(request), cancellationToken).ConfigureAwait(false),
                 "log-sources" => await _logs.SourcesAsync(cancellationToken).ConfigureAwait(false),
                 "logs" => await _logs.ReadAsync(RequiredPayload<LogQuery>(request), cancellationToken).ConfigureAwait(false),
                 "exception-logs" => await _orchestrator.ExceptionLogsAsync(cancellationToken: cancellationToken)
@@ -343,6 +376,41 @@ internal sealed class AgentCommandDispatcher
         var strict = new JsonSerializerOptions(AgentProtocol.JsonOptions)
         { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
         return (payload.Deserialize<StartupListQuery>(strict) ?? throw new ArgumentException("Startup query cannot be null.")).Validate();
+    }
+
+    private static T? OptionalPayload<T>(AgentRequest request) where T : class =>
+        request.Payload is null ? null : RequiredPayload<T>(request);
+
+    private object ToggleSelfStartup(bool enabled)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_workspace.Paths.RootDirectory));
+        if (_selfToggle is not null) { return _selfToggle(enabled, root); }
+        var executable = ResolveGuiExecutablePath(_workspace.Paths);
+        SystemAutorun.Windows.Startup.UserStartupRegistration.SetEnabled(enabled, executable, root);
+        var registered = SystemAutorun.Windows.Startup.UserStartupRegistration.IsEnabled(executable, root);
+        return new { enabled, registered, executable, root };
+    }
+
+    private static string ResolveGuiExecutablePath(SystemAutorun.Core.Infrastructure.ProjectPaths paths)
+    {
+        var configured = Environment.GetEnvironmentVariable("VIGIL_GUI_PATH");
+        var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+        var parentDir = Path.GetDirectoryName(baseDir);
+        var candidates = new List<string?>
+        {
+            configured,
+            parentDir is null ? null : Path.Combine(parentDir, "Vigil.exe"),
+            Path.Combine(baseDir, "Vigil.exe"),
+        };
+        var developmentRoot = Path.Combine(paths.RootDirectory, "src", "SystemAutorun.App", "bin");
+        if (Directory.Exists(developmentRoot))
+        {
+            candidates.AddRange(Directory
+                .EnumerateFiles(developmentRoot, "Vigil.exe", SearchOption.AllDirectories)
+                .OrderByDescending(File.GetLastWriteTimeUtc));
+        }
+        return candidates.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            ?? throw new FileNotFoundException("Vigil.exe was not found beside the Agent runtime; set VIGIL_GUI_PATH if running from a custom layout.");
     }
 
     private static bool RequiredFlag(AgentRequest request) =>

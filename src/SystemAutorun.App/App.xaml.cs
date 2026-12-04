@@ -202,9 +202,12 @@ public partial class App : System.Windows.Application
         return await RunElevatedAsync(command, extra);
     }
 
-    // Compatibility bridge only. Native startup writes stay closed until the
-    // protected shared workflow is complete; never ask runas to use the old path.
-    internal Task<bool> RunElevatedStartupMutationAsync(StartupEntry entry, string action) => Task.FromResult(false);
+    internal Task<bool> RunElevatedStartupMutationAsync(StartupEntry entry, string action) => action switch
+    {
+        "disable" => RunElevatedAsync("startup-disable", ["--source", entry.Source, "--name", entry.Name, "--origin", entry.Origin]),
+        "restore" when !string.IsNullOrWhiteSpace(entry.BackupId) => RunElevatedAsync("startup-restore", ["--backup-id", entry.BackupId]),
+        _ => Task.FromResult(false),
+    };
 
     private async Task<bool> RunElevatedAsync(string command, IReadOnlyList<string> extraArguments)
     {

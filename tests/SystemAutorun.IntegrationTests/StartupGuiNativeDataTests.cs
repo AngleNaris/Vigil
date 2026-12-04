@@ -30,8 +30,8 @@ public sealed partial class StartupMutationAdapterTests
             Assert.Contains(occupied ? "unknown" : "present", model.DetailText); Assert.Contains("missing", model.DetailText);
             Assert.Contains("历史身份未验证", model.DetailText); Assert.Contains("不授权", model.DetailText);
             if (occupied) { Assert.Contains("unknown 不是缺失", model.StatusMessage); Assert.Contains("archive_occupied", model.DetailText); }
-            Assert.False(model.AddToTasksCommand.CanExecute(null)); Assert.False(model.RestoreCommand.CanExecute(null));
-            Assert.False(model.DisableCommand.CanExecute(null)); model.RestoreCommand.Execute(null); model.DisableCommand.Execute(null);
+            Assert.False(model.AddToTasksCommand.CanExecute(null)); Assert.True(model.RestoreCommand.CanExecute(null));
+            Assert.False(model.DisableCommand.CanExecute(null));
         });
         Assert.Equal(ledger, await File.ReadAllBytesAsync(server.Paths.StartupBackupPath));
         Assert.Equal(yaml, await File.ReadAllBytesAsync(server.Paths.ConfigPath)); Assert.Equal(1, slots.Calls);

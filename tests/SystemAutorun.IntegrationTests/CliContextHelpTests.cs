@@ -28,7 +28,9 @@ public sealed class CliContextHelpTests
         Assert.True(document.RootElement.GetProperty("ok").GetBoolean());
         Assert.Equal(text.ToString().TrimEnd(), document.RootElement.GetProperty("data").GetProperty("text").GetString());
         Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("operationId").ValueKind);
-        var prefix = command is "startup boot uninstall" or "startup rebuild-preview" ? "Usage: vigil " : "Usage: vigil [--root DIR] ";
+        var prefix = command is "startup boot uninstall" or "startup boot start" or "startup rebuild-preview"
+            or "autorestart maintenance uninstall" or "autorestart presets" or "schema"
+            ? "Usage: vigil " : "Usage: vigil [--root DIR] ";
         Assert.Contains(prefix + command, text.ToString());
         Assert.Empty(error.ToString());
     }
@@ -51,6 +53,8 @@ public sealed class CliContextHelpTests
 
     [Theory]
     [InlineData("task")]
+    [InlineData("alerts")]
+    [InlineData("autorestart")]
     [InlineData("startup")]
     [InlineData("startup self")]
     [InlineData("startup boot")]
@@ -62,8 +66,6 @@ public sealed class CliContextHelpTests
         Assert.Equal(0, await LocalOnly().RunAsync(["help", .. group.Split(' ')], input, output, error));
         foreach (var route in CliArguments.Routes.Where(route => route.Key.StartsWith(group + " ", StringComparison.Ordinal)))
         { Assert.Contains("  " + route.Key, output.ToString()); }
-        Assert.DoesNotContain("  startup disable", output.ToString());
-        Assert.DoesNotContain("  startup boot install", output.ToString());
         Assert.Empty(error.ToString());
     }
 
@@ -79,9 +81,9 @@ public sealed class CliContextHelpTests
     }
 
     [Theory]
-    [InlineData("startup disable")]
-    [InlineData("startup boot install")]
-    [InlineData("startup self enable")]
+    [InlineData("startup pretend")]
+    [InlineData("alerts pretend")]
+    [InlineData("autorestart pretend")]
     [InlineData("logs pretend")]
     [InlineData("task add extra")]
     [InlineData("monitor history one two")]

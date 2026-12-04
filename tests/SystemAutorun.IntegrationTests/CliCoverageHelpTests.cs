@@ -11,11 +11,9 @@ public sealed class CliCoverageHelpTests
         var help = CliApplication.HelpText;
         Assert.DoesNotContain("GUI self migration", help);
         Assert.DoesNotContain("GUI shared log integration", help);
-        Assert.Contains("GUI self, shared logs and remote RPC are wired", help);
-        Assert.Contains("not complete GUI/CLI acceptance", help);
-        Assert.Contains("Pending parity (NOT claimed implemented): startup disable/restore/rebuild, boot install", help);
-        Assert.Contains("system log provider adapters and offline/orphan recovery hint inventory", help);
+        Assert.Contains("GUI self, shared logs, remote RPC, alerts, auto-restart rules and startup disable/restore/rebuild", help);
+        Assert.Contains("Remaining platform boundaries: system log provider adapters", help);
         Assert.Contains("Self registration cannot change Boot", help);
-        Assert.Contains("Native actions remain blocked", help);
+        Assert.Contains("vigil schema --json", help);
     }
 }

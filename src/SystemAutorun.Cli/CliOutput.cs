@@ -26,6 +26,16 @@ public static class CliOutput
             await WriteRebuildPreviewAsync(output, preview);
             return;
         }
+        if (envelope.Ok && envelope.Data is Core.Models.StartupMutationResult startupMutation)
+        {
+            await output.WriteLineAsync($"startup {Safe(startupMutation.Action)} | ok: {startupMutation.Succeeded} | source: {Safe(startupMutation.Source)} | name: {Safe(startupMutation.Name)} | backupId: {Safe(startupMutation.BackupId)}");
+            return;
+        }
+        if (envelope.Ok && envelope.Data is Core.Models.StartupRebuildResult startupRebuild)
+        {
+            await output.WriteLineAsync($"startup rebuild | ok: {startupRebuild.Succeeded} | backupId: {Safe(startupRebuild.BackupId)} | source: {Safe(startupRebuild.Source)} | name: {Safe(startupRebuild.Name)} | origin: {Safe(startupRebuild.Origin)} | target: {Safe(startupRebuild.Target)}");
+            return;
+        }
         if (envelope.Ok && envelope.Data is Core.Models.ExceptionLogSnapshot exceptions)
         {
             await output.WriteLineAsync($"legacy exceptions | captured: {exceptions.CapturedAt:O} | source files: {exceptions.SourceCount} | entries: {exceptions.Entries.Count} | truncated: {exceptions.Truncated}");
@@ -300,7 +310,7 @@ public static class CliOutput
         if (preview is null) { return; }
         await output.WriteLineAsync($"rebuild input preview: {preview.ValidationScope} | target availability: {preview.TargetAvailability} | input digest: {preview.InputDigest}");
         await output.WriteLineAsync($"target: {Safe(preview.Input.Target)} | args: {Safe(preview.Input.Arguments ?? "")} | working directory: {Safe(preview.Input.WorkingDirectory ?? "--")}");
-        await output.WriteLineAsync("Proposed inputs only, not original backup data, eligibility or confirmation. Native rebuild remains blocked.");
+        await output.WriteLineAsync("Proposed inputs only, not original backup data, eligibility or confirmation. Preview makes no native changes; use startup rebuild --yes to apply.");
     }
 
     private static string SafeException(string text, int limit = 160) => Safe(new string(text.Take(limit + 1)

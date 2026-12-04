@@ -85,7 +85,14 @@ public sealed class BootConfigurationStore
 
     public static string ResolveTrustedAgentPath()
     {
-        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Vigil.Agent.exe"));
+        var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+        var parentDir = Path.GetDirectoryName(baseDir);
+        var path = Path.GetFullPath(new[]
+        {
+            Path.Combine(baseDir, "Vigil.Agent.exe"),
+            parentDir is null ? string.Empty : Path.Combine(parentDir, "runtime", "Vigil.Agent.exe"),
+        }.FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+            ?? Path.Combine(baseDir, "Vigil.Agent.exe"));
         var programFiles = Path.GetFullPath(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
         if (!File.Exists(path)

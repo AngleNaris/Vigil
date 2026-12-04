@@ -195,7 +195,7 @@ public sealed partial class StartupMutationAdapterTests
     private static async Task<AgentRequest> HistoryJournalRequest(HistoryStoreFixture store, StartupEntry entry)
     {
         const string command = "startup-disable";
-        Assert.False(AgentProtocol.IsMutation(command)); Assert.False(AgentProtocol.IsConfigurationMutation(command)); // This composition is NOT a registered transport route.
+        Assert.True(AgentProtocol.IsMutation(command)); Assert.False(AgentProtocol.IsConfigurationMutation(command));
         return new(Guid.NewGuid().ToString("N"), command, entry.Id, JsonSerializer.SerializeToElement(StartupInspectionRequest.FromEntry(entry), AgentProtocol.JsonOptions),
             ExpectedRevision: await ConfigurationRevision.ReadAsync(store.History.Owned.Paths), OperationId: AgentProtocol.NewOperationId());
     }

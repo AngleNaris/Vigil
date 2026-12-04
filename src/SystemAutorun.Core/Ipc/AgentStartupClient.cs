@@ -23,6 +23,26 @@ public sealed partial class AgentStartupClient(AgentClient client)
         return ReadAdoptionReceipt(response, entryId, request.Task.Name, id);
     }
 
+    public Task<StartupMutationResult> DisableAsync(string entryId, string? operationId = null, CancellationToken cancellationToken = default) =>
+        client.SendAsync<StartupMutationResult>("startup-disable", entryId,
+            operationId: OperationJournal.NormalizeId(operationId ?? AgentProtocol.NewOperationId()),
+            cancellationToken: cancellationToken);
+
+    public Task<StartupMutationResult> DisableAsync(StartupDisableRequest request, string? operationId = null, CancellationToken cancellationToken = default) =>
+        client.SendAsync<StartupMutationResult>("startup-disable", payload: request,
+            operationId: OperationJournal.NormalizeId(operationId ?? AgentProtocol.NewOperationId()),
+            cancellationToken: cancellationToken);
+
+    public Task<StartupMutationResult> RestoreAsync(string backupId, string? operationId = null, CancellationToken cancellationToken = default) =>
+        client.SendAsync<StartupMutationResult>("startup-restore", backupId,
+            operationId: OperationJournal.NormalizeId(operationId ?? AgentProtocol.NewOperationId()),
+            cancellationToken: cancellationToken);
+
+    public Task<StartupRebuildResult> RebuildAsync(string backupId, StartupRebuildInput input, string? operationId = null, CancellationToken cancellationToken = default) =>
+        client.SendAsync<StartupRebuildResult>("startup-rebuild", backupId, payload: input,
+            operationId: OperationJournal.NormalizeId(operationId ?? AgentProtocol.NewOperationId()),
+            cancellationToken: cancellationToken);
+
     public async Task<OperationReceipt?> ReadAdoptionOperationAsync(string operationId, CancellationToken cancellationToken = default)
     {
         var receipt = await new AgentOperationClient(client).ReadAsync(operationId, cancellationToken).ConfigureAwait(false);

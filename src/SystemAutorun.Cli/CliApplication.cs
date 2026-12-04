@@ -24,9 +24,27 @@ public sealed partial class CliApplication
     private readonly Func<string, ICliTransport> _connect;
     private readonly Func<ProjectPaths, CancellationToken, Task> _start;
     private readonly Func<bool>? _uninstallBoot;
-    public CliApplication(Func<string, ICliTransport>? connect = null, Func<ProjectPaths, CancellationToken, Task>? startDaemon = null, Func<bool>? uninstallBoot = null)
+    private readonly Func<ProjectPaths, CancellationToken, Task<object>>? _installBoot;
+    private readonly Action? _startBoot;
+    private readonly Func<ProjectPaths, object>? _maintenanceStatus;
+    private readonly Func<ProjectPaths, object>? _installMaintenance;
+    private readonly Func<bool>? _uninstallMaintenance;
+    public CliApplication(
+        Func<string, ICliTransport>? connect = null,
+        Func<ProjectPaths, CancellationToken, Task>? startDaemon = null,
+        Func<bool>? uninstallBoot = null,
+        Func<ProjectPaths, CancellationToken, Task<object>>? installBoot = null,
+        Action? startBoot = null,
+        Func<ProjectPaths, object>? maintenanceStatus = null,
+        Func<ProjectPaths, object>? installMaintenance = null,
+        Func<bool>? uninstallMaintenance = null)
     {
         _uninstallBoot = uninstallBoot;
+        _installBoot = installBoot;
+        _startBoot = startBoot;
+        _maintenanceStatus = maintenanceStatus;
+        _installMaintenance = installMaintenance;
+        _uninstallMaintenance = uninstallMaintenance;
         _connect = connect ?? (root => new PipeTransport(new AgentClient(root)));
         _start = startDaemon ?? ((paths, token) =>
         {
@@ -54,6 +72,19 @@ public sealed partial class CliApplication
                 else { await output.WriteLineAsync(data.text); }
                 return 0;
             }
+            if (parsed.Route.Key == "schema")
+            {
+                var schema = CliHelp.BuildSchema(Version);
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true, schema, null, null, DateTimeOffset.UtcNow, null));
+                return 0;
+            }
+            if (parsed.Route.Key == "autorestart presets")
+            {
+                var presets = AutoRestartSettings.CreateBuiltInPresets();
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    new { presets }, null, null, DateTimeOffset.UtcNow, null));
+                return 0;
+            }
             var timeout = TimeSpan.FromSeconds(parsed.TimeoutSeconds);
             if (parsed.Route.Key == "startup rebuild-preview")
             {
@@ -72,6 +103,22 @@ public sealed partial class CliApplication
                     new { installed = false, removed }, null, null, DateTimeOffset.UtcNow, null));
                 return 0;
             }
+            if (parsed.Route.Key == "startup boot start")
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                (_startBoot ?? throw new InvalidOperationException("The Windows CLI host is required."))();
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    new { started = true, displayName = @"\Vigil\Boot" }, null, null, DateTimeOffset.UtcNow, null));
+                return 0;
+            }
+            if (parsed.Route.Key == "autorestart maintenance uninstall")
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var removed = (_uninstallMaintenance ?? throw new InvalidOperationException("The Windows CLI host is required."))();
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    new { installed = false, removed }, null, null, DateTimeOffset.UtcNow, null));
+                return 0;
+            }
             var paths = ProjectPaths.Resolve(parsed.Option("root"));
             var endpoint = AgentProtocol.ForRoot(paths.RootDirectory);
             rootId = endpoint.RootId;
@@ -79,6 +126,30 @@ public sealed partial class CliApplication
             {
                 await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
                     new { root = paths.RootDirectory, configuration = paths.ConfigPath }, null, null, DateTimeOffset.UtcNow, rootId));
+                return 0;
+            }
+            if (parsed.Route.Key == "startup boot install")
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var installed = await (_installBoot ?? throw new InvalidOperationException("The Windows CLI host is required."))(paths, cancellationToken);
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    installed, null, null, DateTimeOffset.UtcNow, rootId));
+                return 0;
+            }
+            if (parsed.Route.Key == "autorestart maintenance status")
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var maintStatus = (_maintenanceStatus ?? throw new InvalidOperationException("The Windows CLI host is required."))(paths);
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    maintStatus, null, null, DateTimeOffset.UtcNow, rootId));
+                return 0;
+            }
+            if (parsed.Route.Key == "autorestart maintenance install")
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var maintInstalled = (_installMaintenance ?? throw new InvalidOperationException("The Windows CLI host is required."))(paths);
+                await CliOutput.WriteAsync(output, error, json, new(1, null, null, true,
+                    maintInstalled, null, null, DateTimeOffset.UtcNow, rootId));
                 return 0;
             }
             var rpc = parsed.Route.Key == "host status" && parsed.Name is not null ? "remote-status"
@@ -93,7 +164,10 @@ public sealed partial class CliApplication
             else if (parsed.Option("file") is { } file)
             {
                 var source = await ReadInputWithTimeoutAsync(token => ReadInputAsync(file, input, token), timeout, cancellationToken);
-                var type = parsed.Route.PayloadType ?? typeof(MonitoringHistoryQuery);
+                var type = parsed.Route.PayloadType
+                    ?? (parsed.Route.Key == "monitor resources" ? typeof(ResourceHistoryQuery)
+                        : parsed.Route.Key == "startup disable" ? typeof(StartupDisableRequest)
+                        : typeof(MonitoringHistoryQuery));
                 var strict = new JsonSerializerOptions(AgentProtocol.JsonOptions) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
                 if (type == typeof(SelfStartupMutationRequest))
                 {
@@ -110,6 +184,12 @@ public sealed partial class CliApplication
                         using var document = JsonDocument.Parse(source);
                         if (!document.RootElement.TryGetProperty("id", out var id) || string.IsNullOrWhiteSpace(id.GetString()))
                         { throw new ArgumentException("Host writes require an explicit stable id in the JSON payload."); }
+                    }
+                    if (type == typeof(AutoRestartRule))
+                    {
+                        using var document = JsonDocument.Parse(source);
+                        if (!document.RootElement.TryGetProperty("id", out var id) || string.IsNullOrWhiteSpace(id.GetString()))
+                        { throw new ArgumentException("Auto-restart rule writes require an explicit stable id in the JSON payload."); }
                     }
                     payload = JsonSerializer.Deserialize(source, type, strict) ?? throw new ArgumentException("Input JSON cannot be null.");
                 }
@@ -161,6 +241,47 @@ public sealed partial class CliApplication
                 payload = new MonitoringHistoryQuery(task.Name, MonitoringTaskIdentity.For(task), to.AddDays(-days), to,
                     int.Parse(parsed.Option("buckets") ?? "120", System.Globalization.CultureInfo.InvariantCulture));
             }
+            if (parsed.Route.Key == "monitor resources" && payload is null)
+            {
+                string? taskName = null;
+                string? taskIdentity = null;
+                string? remoteHostId = null;
+                if (parsed.Option("task") is { } requestedTask)
+                {
+                    var configuration = await client!.SendAsync(new("configuration", null, null, timeout), cancellationToken);
+                    if (!configuration.Ok)
+                    {
+                        throw new AgentCommandException(configuration.ErrorCode ?? "command_failed", configuration.Error ?? "Configuration query failed.",
+                            configuration.Revision, configuration.OperationId, configuration.Id);
+                    }
+                    var workspace = Element(configuration.Data).Deserialize<ConfigurationWorkspaceSnapshot>(AgentProtocol.JsonOptions)
+                        ?? throw new JsonException("Invalid configuration response.");
+                    var task = workspace.Configuration.GetTask(requestedTask);
+                    taskName = task.Name;
+                    taskIdentity = MonitoringTaskIdentity.For(task);
+                }
+                else if (parsed.Option("host") is { } requestedHost
+                    && !string.Equals(requestedHost, "local", StringComparison.OrdinalIgnoreCase))
+                {
+                    remoteHostId = requestedHost;
+                }
+
+                var sourceKind = parsed.Option("source") == "durable" ? ResourceHistorySource.Durable : ResourceHistorySource.RecentSeconds;
+                var span = (parsed.Option("window") ?? (sourceKind == ResourceHistorySource.Durable ? "24h" : "5m")) switch
+                {
+                    "5m" => TimeSpan.FromMinutes(5),
+                    "15m" => TimeSpan.FromMinutes(15),
+                    "1h" => TimeSpan.FromHours(1),
+                    "6h" => TimeSpan.FromHours(6),
+                    "24h" => TimeSpan.FromHours(24),
+                    "7d" => TimeSpan.FromDays(7),
+                    "30d" => TimeSpan.FromDays(30),
+                    _ => TimeSpan.FromMinutes(5),
+                };
+                var to = DateTimeOffset.UtcNow;
+                var buckets = int.Parse(parsed.Option("buckets") ?? "301", System.Globalization.CultureInfo.InvariantCulture);
+                payload = new ResourceHistoryQuery(to - span, to, buckets, taskName, taskIdentity, sourceKind, remoteHostId);
+            }
             LogQuery? logQuery = null;
             if (parsed.Route.Key == "logs")
             {
@@ -172,7 +293,7 @@ public sealed partial class CliApplication
             var startupQuery = parsed.Route.Key == "startup list" ? parsed.StartupQuery() : null;
             if (startupQuery is not null) { payload = startupQuery; }
             var queryName = rpc == "operation" ? OperationJournal.NormalizeId(parsed.Name) : parsed.Name;
-            var request = new CliRequest(rpc, parsed.Route.NeedsName || rpc == "remote-status" ? queryName : null, payload, timeout,
+            var request = new CliRequest(rpc, parsed.Route.NeedsName || rpc is "remote-status" or "startup-disable" ? queryName : null, payload, timeout,
                 parsed.Option("expected-revision"), operationId);
             var count = int.Parse(parsed.Option("count") ?? "10000", System.Globalization.CultureInfo.InvariantCulture);
             for (var index = 0; ; index++)
@@ -200,6 +321,46 @@ public sealed partial class CliApplication
                     data = parsed.Route.Key == "host list" ? workspace.Preferences.RemoteHosts
                         : workspace.Preferences.RemoteHosts.FirstOrDefault(host => host.Id.Equals(parsed.Name, StringComparison.OrdinalIgnoreCase))
                             ?? throw new KeyNotFoundException($"Remote host '{parsed.Name}' does not exist.");
+                }
+                if (response.Ok && parsed.Route.Key is ("autorestart list" or "autorestart show"))
+                {
+                    var workspace = Element(data).Deserialize<ConfigurationWorkspaceSnapshot>(AgentProtocol.JsonOptions)
+                        ?? throw new JsonException("Invalid configuration response.");
+                    var autoRestart = (workspace.Preferences.AutoRestartSettings ?? new AutoRestartSettings()).CloneNormalized();
+                    data = parsed.Route.Key == "autorestart list"
+                        ? new { enabled = autoRestart.Enabled, rules = autoRestart.Rules }
+                        : (object)(autoRestart.Rules.FirstOrDefault(rule => rule.Id.Equals(parsed.Name, StringComparison.OrdinalIgnoreCase))
+                            ?? throw new KeyNotFoundException($"Auto-restart rule '{parsed.Name}' does not exist."));
+                }
+                if (response.Ok && parsed.Route.Key == "alerts get")
+                {
+                    var workspace = Element(data).Deserialize<ConfigurationWorkspaceSnapshot>(AgentProtocol.JsonOptions)
+                        ?? throw new JsonException("Invalid configuration response.");
+                    var alerts = (workspace.Preferences.AlertSettings ?? new ResourceAlertSettings()).CloneNormalized();
+                    if (parsed.Option("host") is { } alertHost)
+                    {
+                        data = new
+                        {
+                            hostId = alertHost,
+                            @override = alerts.FindHostOverride(alertHost),
+                            effective = alerts.ResolveHost(alertHost),
+                            global = alerts,
+                        };
+                    }
+                    else if (parsed.Option("task") is { } alertTask)
+                    {
+                        data = new
+                        {
+                            taskName = alertTask,
+                            @override = alerts.FindTaskOverride(alertTask),
+                            effective = alerts.ResolveTask(alertTask),
+                            global = alerts,
+                        };
+                    }
+                    else
+                    {
+                        data = alerts;
+                    }
                 }
                 if (response.Ok && parsed.Route.Key == "logs path")
                 {
@@ -594,13 +755,16 @@ public sealed partial class CliApplication
     public const string HelpText = """
         vigil — shared Vigil control plane (Console; no WPF, no implicit daemon/UAC)
         Usage: vigil [--root DIR] COMMAND [NAME] [OPTIONS]
-        Help: vigil help [COMMAND|skill] | vigil COMMAND --help (groups, commands, and built-in AI skill/schema).
-              Help is local: no root/input access, Agent connection, daemon start or UAC.
-          task list/show/start/stop/restart/start-missing
-          task add --file JSON | remove/enable/disable/track/untrack NAME
+        Help: vigil help [COMMAND|skill] | vigil COMMAND --help | vigil schema --json
+              Help & schema are local: no root/input access, Agent connection, daemon start or UAC.
+          task list/show/start/stop/restart/start-missing/start-on-app-launch
+          task add/update/reorder --file JSON | automation NAME --file JSON | remove/enable/disable/track/untrack NAME
           config show [--raw] | path
           config validate --file YAML | config apply --file YAML --expected-revision SHA256 --yes
           settings get/set/patch (--file JSON for set/patch)
+          alerts get [--host ID | --task NAME] | set --file JSON
+          alerts host set HOST_ID --file JSON | host clear HOST_ID --yes
+          alerts task set TASK_NAME --file JSON | task clear TASK_NAME --yes
           host list | show ID | add/update/upsert --file JSON | remove ID
           host status [ID] (no ID: local; ID: configured, enabled, read-only SSH target)
           monitor status [--task NAME] | monitor watch [--task NAME] [--interval SECONDS] [--count N]
@@ -608,8 +772,10 @@ public sealed partial class CliApplication
             Selects existing task rows and matching target identities in each returned sample, not current disk config.
             Agent/host/group availability/error/timestamps stay global and unchanged; empty is not health or existence proof.
             Unavailable cache remains diagnostic, not not_found; no new samples, daemon start, UAC or workload actions.
-          monitor history NAME [--window 24h|7d|30d] [--buckets 1..1000]
-          monitor history --file QUERY_JSON
+          monitor history NAME [--window 24h|7d|30d] [--buckets 1..1000] | monitor history --file QUERY_JSON
+          monitor processes
+          monitor resources [--task NAME | --host ID] [--source recent|durable] [--window 5m|15m|1h|6h|24h|7d|30d] [--buckets 1..1000] [--recent-v2]
+          monitor resources --file QUERY_JSON [--recent-v2]
           logs sources | path
           logs exceptions [--level warning|error|critical] [--search TEXT]
             Read-only legacy GUI aggregate; filters apply locally after the fixed snapshot cap.
@@ -617,104 +783,34 @@ public sealed partial class CliApplication
           logs [--task NAME | --source ID] [--level LEVEL] [--since ISO_WITH_OFFSET]
                [--tail 1..200] [--from-start | --cursor TOKEN] [--follow --interval SECONDS --count PAGES]
                [--export NEW_LOCAL_FILE]
-          startup boot uninstall --yes [--json]   Remove the Vigil Boot task from an elevated console.
-          startup rebuild-preview --file PATH|- [--json]  (offline lexical validation)
           startup list [--scope all|user|machine] [--type all|registry|shortcut]
                        [--state all|active|disabled|managed] [--search TEXT] [--limit 1..200]
-          startup operation inspect UUIDv7 [--json]
-            Read-only diagnostic via an already-running Agent. No daemon start/UAC/replay or native writes.
-            0: complete diagnostic, NOT original success or authority; 6: unknown/busy; 1: missing/unverified/incomplete.
           startup inspect ENTRY_ID --file JSON --expected-revision SHA256 [--native]
-            Default: schema 1 metadata review. --native: schema 2 read-only disabled-shortcut slot observations.
-            Optional rebuildInput {target, arguments, workingDirectory}: lexical preview only, NOT native eligibility.
           startup adopt ENTRY_ID --file JSON --expected-revision SHA256 --yes
-          startup self status | startup boot status (read-only global registration metadata)
-          startup self prepare enable|disable [--json]
-          startup self set --file JSON --yes [--operation-id UUIDv7]
-          recovery state | resume NAME
-          autorestart status | run RULE_ID --yes
-          daemon status/start/stop | operation show ID | doctor
+          startup disable (ENTRY_ID | --file JSON) --yes
+          startup restore BACKUP_ID --yes
+          startup rebuild BACKUP_ID --file JSON --yes | startup rebuild-preview --file PATH|- [--json]
+          startup operation inspect UUIDv7 [--json]
+          startup self status | enable --yes | disable --yes | prepare enable|disable | set --file JSON --yes
+          startup boot status | install --yes | uninstall --yes | start --yes
+          recovery state | resume NAME --expected-revision SHA256 --yes
+          autorestart status | list | show RULE_ID | presets | run RULE_ID --yes
+          autorestart enable | disable | add/update/upsert --file JSON | remove RULE_ID --yes
+          autorestart rule enable RULE_ID | rule disable RULE_ID
+          autorestart maintenance status | install --yes | uninstall --yes
+          daemon status/start/stop | operation show ID | doctor | schema
         Global: --json --timeout SECONDS --non-interactive --help --version
         Revision: --expected-revision SHA256 for configuration changes / recovery resume / startup inspect.
                  --operation-id UUIDv7 allows safe receipt lookup/retry with SAME parameters.
         Input: --file PATH or --file - (bounded UTF-8 stdin; YAML for config validate/apply, JSON otherwise).
-               Full config apply, remove and resume require --yes. YAML exchange is limited to 40 KiB.
-        config show --raw writes only verbatim UTF-8 YAML to stdout and revision to stderr; --json
-        returns a byte-preserving base64url snapshot. validate is read-only and reports a known-field diff.
-        apply preserves submitted UTF-8 bytes/BOM/comments/unknowns and separate overrides/preferences;
-        current overrides can still determine enabled values. Backups use fixed ROOT/backups/config.
-        Cooperating clients use revision CAS; external editors can race the final filesystem commit.
+               Full config apply, remove, resume, startup mutations and boot/maintenance commands require --yes.
         Start daemon explicitly first. daemon stop stops monitoring, NOT managed workloads.
         JSON is one schemaVersion=1 envelope per line, including errors; diagnostics never pollute it.
         Exit: 0 success, 1 execution/partial failure, 2 input, 3 connection/protocol,
               4 permission/confirmation, 5 revision/selected-record conflict, 6 timeout/cancel/unknown.
-        recovery state keeps Agent data/JSON unchanged. Local unresolved/unreadable hints for validated
-        returned recovery task names are diagnosed on stderr, also with --json; they do not change the
-        Agent exit status or unlock recovery. This is not an offline/orphan-hint inventory or admission proof.
-        settings set uses on-disk snake_case keys; settings patch uses autoRecoverFailedTasks /
-        autoStartMissingOnLaunch. Input templates match Core DTOs. Text output abbreviates fields;
-        use --json for complete data. Ctrl+C ends watch/follow only, not the daemon or workloads.
-        logs exceptions keeps the legacy GUI contract, NOT configured log_sources: root/log-directory
-        top-level *.log* files, keyword severity heuristics, at most 32 files / 240 tail lines per file /
-        200 entries. Each file uses a bounded 256 KiB tail window plus a small encoding probe; the first
-        partial line is omitted. This is not a hard wall-time guarantee. sourceCount counts attempted files.
-        Timestamps may fall back to file mtime. truncated reports byte/line/file/entry caps,
-        not read failures or keyword-classification omissions;
-        false/empty is NOT health, availability or completeness. --level/--search filter only the returned
-        snapshot (same fields as GUI), never full logs; JSON keeps original sourceCount/truncated/capturedAt.
-        Logs default to control:agent; --task selects that task's control file. Business files use
-        configured log_sources IDs (settings set + workspace revision). --from-start starts bounded
-        forward paging; --tail is also the page size for cursor/from-start reads. --export writes one bounded
-        NDJSON envelope, never overwrites, and cannot be combined with --follow. Unknown timestamps
-        are excluded with a visible count when --since is used. Unknown levels remain readable.
-        WSL journal / Windows Event providers are explicitly unavailable; no wsl.exe is executed.
-        Host add rejects existing IDs; update rejects missing IDs and replaces the complete definition.
-        Remote status accepts only a configured ID, never an ad-hoc host/command. Unavailable source:
-        exit 1, available=false, observedAt=null. SSH inputs require absolute local non-reparse files;
-        SSH config aliases/proxies are not loaded. A disconnected CLI does not cancel the server early.
-        Startup list is read-only native registry/shortcut metadata plus this root's disabled backups;
-        active means a configured startup entry, not a running process. Limits/truncation and entry errors
-        remain visible. ConfigurationRevision describes managed-task matching, NOT an atomic revision
-        of global Windows startup state; do not use it to authorize a future startup mutation.
-        Startup inspect JSON: {"source": <source>, "name": <name>, "isDisabled": <boolean>, "metadataDigest": <digest from startup list>}.
-        It re-reads the fixed source and binds the selected ID, displayed metadata and configuration revision.
-        The digest is NOT native/backup identity or a write token. Default inspection does not check original
-        backup availability. Explicit --native observes current fixed archive/original name slots independently;
-        present is only a bounded regular object, NOT an authenticated historical backup. Both missing still grants
-        no write eligibility. Unknown slots retain data with exit 1 (permission: 4); timeout/cancel returns exit 6
-        without evidence. The shared worker remains busy until actual completion; no queued retry or fallback.
-        Native actions remain blocked. "reviewable" only permits entering the configuration-only adoption form,
-        not a commit: adoption still needs its complete form, current revision and explicit confirmation.
-        Inspection writes/executes nothing, takes no --yes/--operation-id and never launches daemon/UAC.
-        Registration status reports fixed global metadata, not binary trust or actual Windows launch.
-        Self root association is lexical only; boot uses a protected copy, not the current user root.
-        Self enabled remains unknown; boot enabled is Task Scheduler's setting, not workload liveness.
-        Self prepare is read-only, single-flight and point-in-time: no --yes/--file/--operation-id/revision.
-        Save ONLY its JSON.data object, review enabled/context/fingerprint, then supply it to self set.
-        Strict schema 1 JSON requires enabled, confirmed, targetContextId and expectedRegistration;
-        unknown/duplicate/case-aliased/missing fields are rejected. File confirmation never substitutes
-        for this invocation's --yes. Set never prepares/refreshes inputs, retries, starts daemon or UAC.
-        Only the current server package's fixed GUI/current actor/root can qualify; no exe/key/SID inputs.
-        Package-list integrity is not publisher certification. No target is launched; Self registration cannot change Boot. Use startup boot uninstall for removal.
-        Self set durably reserves its operationId with the GUI's same-root recovery hint, then prints it on
-        stderr BEFORE exchange (also with --json), not admission proof. Existing/unreadable hints block
-        self prepare/set before connection; status and operation show stay read-only. Rejected input and
-        proven pre-dispatch failures have no admitted ID; do not query a nonexistent receipt. Retain it: after
-        timeout/disconnect/unknown query operation show ID; never substitute a new ID or fresh input for uncertainty.
-        Only fresh success/not_executed or proven no-dispatch clears this invocation's exact hint. Replay,
-        Completed/history, matching current state and queries never clear it; no force-clear/retry/UAC path.
-        Set success DATA is opaque historical driver evidence, NOT current native state or launch proof;
-        failure DATA is withheld: inspect the original operation receipt. Use --json for full acknowledgement.
-        --timeout >0..600 seconds remains caller-selected; hashing can be expensive on cold/slow storage,
-        and the default 30 seconds is NOT a latency guarantee. Cancel does not prove the server stopped.
-        Startup adopt JSON: {"expectedEntry": <complete entry from startup list>, "task": <reviewed task-add form>}.
-        It re-reads that metadata and writes ONLY this root's task configuration. Native changes return
-        exit 5/startup_entry_changed; re-read and review, never auto-retry. It performs no native writes
-        or execution calls; existing automatic policies can still run tasks. Native/other-root launchers
-        remain independent: --yes acknowledges possible duplicate launch, not exclusive ownership.
-        Pending parity (NOT claimed implemented): startup disable/restore/rebuild, boot install,
-        system log provider adapters and offline/orphan recovery hint inventory.
-        GUI self, shared logs and remote RPC are wired; implementation coverage is not complete GUI/CLI acceptance.
+        Self registration cannot change Boot. Use startup boot install/uninstall/start from an elevated console.
+        GUI self, shared logs, remote RPC, alerts, auto-restart rules and startup disable/restore/rebuild are all exposed on the shared control plane.
+        Remaining platform boundaries: system log provider adapters (WSL journal / Windows Event) and offline/orphan recovery hint inventory.
 
         """ + CliHelp.SkillSummarySection;
 

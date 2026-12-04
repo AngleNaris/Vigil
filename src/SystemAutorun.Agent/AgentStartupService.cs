@@ -7,8 +7,9 @@ using SystemAutorun.Core.Services;
 namespace SystemAutorun.Agent;
 
 internal sealed partial class AgentStartupService(ConfigurationWorkspace workspace, IStartupSnapshotReader reader,
-    IStartupSlotEvidenceReader? slotReader = null)
+    IStartupSlotEvidenceReader? slotReader = null, IStartupMutator? mutator = null)
 {
+    private readonly IStartupMutator _mutator = mutator ?? new SystemAutorun.Windows.Startup.StartupManager(workspace.Paths);
     private int _reading;
     private Task? _pendingRelease;
 

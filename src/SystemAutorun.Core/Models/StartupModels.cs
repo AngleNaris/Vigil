@@ -39,3 +39,16 @@ public sealed record StartupMutationResult(
     string Source,
     string Name,
     string BackupId);
+
+public sealed record StartupDisableRequest(
+    string Source,
+    string Name,
+    string? Origin = null);
+
+public sealed record StartupRebuildResult(
+    bool Succeeded,
+    string BackupId,
+    string Source,
+    string Name,
+    string Origin,
+    string Target);

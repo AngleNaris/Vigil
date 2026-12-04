@@ -56,7 +56,7 @@ public partial class StartupManagerViewModel : ObservableObject, IDisposable
     public IReadOnlyList<FilterOption> Filters { get; }
     public bool HasSelection => SelectedEntry is not null;
     public bool ConfigurationChanged { get; private set; }
-    public string NativeWriteExplanation => "原生写入门禁尚未开放；禁用、原备份恢复与独立重建均不可提交。";
+    public string NativeWriteExplanation => "可通过当前 Agent 禁用、恢复或重建启动项；机器级启动项需要管理员权限。";
     public event EventHandler<StartupEntry>? AddProgramRequested;
 
     internal async Task InitializeAsync()
@@ -178,12 +178,38 @@ public partial class StartupManagerViewModel : ObservableObject, IDisposable
         return succeeded;
     }
 
-    // Even callers that bypass ICommand.CanExecute cannot reach an old native path.
-    [RelayCommand(CanExecute = nameof(NativeWriteUnavailable))]
-    private void Disable() => StatusMessage = NativeWriteExplanation;
-    [RelayCommand(CanExecute = nameof(NativeWriteUnavailable))]
-    private void Restore() => StatusMessage = NativeWriteExplanation;
-    private static bool NativeWriteUnavailable() => false;
+    [RelayCommand(CanExecute = nameof(CanDisable))]
+    private async Task DisableAsync()
+    {
+        var entry = SelectedEntry?.Entry;
+        if (entry is null || !CanDisable()) { return; }
+        var succeeded = false;
+        await RunBusyAsync($"正在禁用启动项 {entry.Name}…", async () =>
+        {
+            _ = await _client.DisableAsync(new StartupDisableRequest(entry.Source, entry.Name, entry.Origin), cancellationToken: _lifetime.Token);
+            succeeded = true; InvalidateReview(); _revision = null;
+            StatusMessage = $"已备份并禁用启动项：{entry.Name}";
+        });
+        if (succeeded && !_disposed) { await RefreshAsync(); }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRestore))]
+    private async Task RestoreAsync()
+    {
+        var entry = SelectedEntry?.Entry;
+        if (entry is null || string.IsNullOrWhiteSpace(entry.BackupId) || !CanRestore()) { return; }
+        var succeeded = false;
+        await RunBusyAsync($"正在恢复启动项 {entry.Name}…", async () =>
+        {
+            _ = await _client.RestoreAsync(entry.BackupId, cancellationToken: _lifetime.Token);
+            succeeded = true; InvalidateReview(); _revision = null;
+            StatusMessage = $"已从备份恢复启动项：{entry.Name}";
+        });
+        if (succeeded && !_disposed) { await RefreshAsync(); }
+    }
+
+    private bool CanDisable() => CanInspect() && SelectedEntry is { Entry: { IsDisabled: false, Error: null } };
+    private bool CanRestore() => CanInspect() && SelectedEntry is { Entry: { IsDisabled: true, BackupId: not null } };
 
     [RelayCommand(CanExecute = nameof(CanQueryPendingOperation))]
     private async Task QueryPendingOperationAsync()

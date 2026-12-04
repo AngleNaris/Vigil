@@ -193,7 +193,9 @@ public sealed class ConfigurationControlPlaneTests
             Action<AgentRequest, Exception>? errorObserver = null, IStartupSlotEvidenceReader? startupSlotReader = null,
             Func<ConfigurationWorkspace, string, AgentMonitor>? monitorFactory = null,
             Func<ConfigurationWorkspace, string, AgentRemoteHostMonitor>? remoteMonitorFactory = null,
-            Func<ConfigurationWorkspace, string, AgentRemoteHostMonitor?, AgentMonitor>? pairedMonitorFactory = null)
+            Func<ConfigurationWorkspace, string, AgentRemoteHostMonitor?, AgentMonitor>? pairedMonitorFactory = null,
+            IStartupMutator? startupMutator = null,
+            Func<bool, string, object>? selfToggle = null)
         {
             Paths = new ProjectPaths(Root);
             File.WriteAllText(Paths.ConfigPath, "version: 1\nsettings:\n  default_startup_delay: 0\ntasks: []\n");
@@ -214,7 +216,8 @@ public sealed class ConfigurationControlPlaneTests
                 {
                     if (ObservedErrors.Count < 32) { ObservedErrors.Enqueue((request.Command, request.Id, request.OperationId, error)); }
                     errorObserver?.Invoke(request, error);
-                }, startupSlotReader: startupSlotReader, remoteMonitor: RemoteMonitor);
+                }, startupSlotReader: startupSlotReader, remoteMonitor: RemoteMonitor,
+                startupMutator: startupMutator, selfToggle: selfToggle);
             _server = new AgentServer(dispatcher, _shutdown, Root).RunAsync(_shutdown.Token);
         }
 

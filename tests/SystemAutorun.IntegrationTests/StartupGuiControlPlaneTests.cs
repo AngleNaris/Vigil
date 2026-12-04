@@ -26,8 +26,7 @@ public sealed class StartupGuiControlPlaneTests
             await model.InitializeAsync(); model.SelectedEntry = Assert.Single(model.Entries);
             Assert.False(model.IsCached); Assert.Equal("已登记", model.SelectedEntry.StatusDescription);
             Assert.True(model.InspectCommand.CanExecute(null)); Assert.True(model.AddToTasksCommand.CanExecute(null));
-            Assert.False(model.DisableCommand.CanExecute(null)); Assert.False(model.RestoreCommand.CanExecute(null));
-            model.DisableCommand.Execute(null); model.RestoreCommand.Execute(null);
+            Assert.True(model.DisableCommand.CanExecute(null)); Assert.False(model.RestoreCommand.CanExecute(null));
             await model.InspectCommand.ExecuteAsync(null);
             Assert.True(model.ShowDetails); Assert.Equal(Entry.MetadataDigest, model.Inspection!.MetadataDigest);
             Assert.False(model.Inspection.NativeWriteReady); Assert.Contains("未检查", model.DetailText);
@@ -138,7 +137,7 @@ public sealed class StartupGuiControlPlaneTests
             Assert.True(await model.AdoptAsync(request, confirmed: true)); Assert.True(model.ConfigurationChanged);
             Assert.Contains("纳管配置已提交", model.StatusMessage);
             Assert.False(File.Exists(server.Paths.StartupBackupPath)); Assert.Null(model.Inspection);
-            Assert.False(model.DisableCommand.CanExecute(null)); Assert.False(model.RestoreCommand.CanExecute(null));
+            Assert.True(model.DisableCommand.CanExecute(null)); Assert.False(model.RestoreCommand.CanExecute(null));
         });
         var configuration = await server.Client.SendAsync<ConfigurationWorkspaceSnapshot>("configuration");
         Assert.Equal(request.Name, Assert.Single(configuration.Configuration.Tasks).Name);

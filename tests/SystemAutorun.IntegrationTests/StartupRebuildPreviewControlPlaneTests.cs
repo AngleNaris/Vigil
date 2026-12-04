@@ -39,12 +39,13 @@ public sealed partial class StartupInspectionControlPlaneTests
         Assert.False(data.GetProperty("executionRequested").GetBoolean()); Assert.Null(json.RootElement.GetProperty("operationId").GetString());
         var typed = await new AgentStartupClient(fixture.Client).InspectAsync(entry.Id, request, original.Revision);
         Assert.Equal(StartupRebuildInputPolicy.Preview(Proposed), typed.RebuildPreview);
-        Assert.All(typed.Actions.Skip(1), action => Assert.True(action.State is "blocked" or "not_applicable"));
+        Assert.Equal("not_applicable", typed.Actions[1].State);
+        Assert.Equal("available", typed.Actions[2].State);
+        Assert.Equal("available", typed.Actions[3].State);
         var output = new StringWriter(); var error = new StringWriter();
         var exit = await new CliApplication().RunAsync(["startup", "inspect", entry.Id, "--file", "-", "--expected-revision", original.Revision, "--root", fixture.Root],
             new StringReader(payload), output, error);
         Assert.Equal(0, exit); Assert.Empty(error.ToString()); Assert.Contains("rebuild input preview: lexical_only", output.ToString());
-        Assert.Contains("Native rebuild remains blocked", output.ToString());
         Assert.Contains("not original backup data, eligibility or confirmation", output.ToString());
         Assert.Equal(bytes, await File.ReadAllBytesAsync(fixture.Paths.ConfigPath));
         Assert.Equal(before, Directory.GetFiles(fixture.Root, "*", SearchOption.AllDirectories).Order().ToArray());

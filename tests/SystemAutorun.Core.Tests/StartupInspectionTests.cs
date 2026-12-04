@@ -94,8 +94,10 @@ public sealed class StartupInspectionTests
         };
         var actions = StartupInspectionPolicy.Describe(entry);
         Assert.Equal(expected, actions[0].State); Assert.Equal(reason, actions[0].Reason);
-        Assert.DoesNotContain(actions.Skip(1), action => action.State is not ("blocked" or "not_applicable"));
-        Assert.Equal(state == "disabled" ? "native_control_unavailable" : "entry_active", actions[3].Reason);
+        Assert.Equal(state == "disabled" ? "not_applicable" : state == "error" ? "blocked" : "available", actions[1].State);
+        Assert.Equal(state == "disabled" ? "available" : "not_applicable", actions[2].State);
+        Assert.Equal(state == "disabled" ? "available" : "not_applicable", actions[3].State);
+        Assert.Equal(state == "disabled" ? null : "entry_active", actions[3].Reason);
         Assert.Equal("shortcut_required", StartupInspectionPolicy.Describe(entry with { Source = "HKLM", IsDisabled = true })[3].Reason);
     }
 

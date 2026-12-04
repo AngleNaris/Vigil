@@ -23,7 +23,11 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         new("task list", "list"), new("task show", "status", true),
         new("task start", "start", true), new("task stop", "stop", true), new("task restart", "restart", true),
         new("task start-missing", "start-missing"),
+        new("task start-on-app-launch", "start-on-app-launch"),
         new("task add", "task-add", PayloadType: typeof(AddTaskRequest), Revision: true),
+        new("task update", "task-update", PayloadType: typeof(UpdateTaskRequest), Revision: true),
+        new("task reorder", "task-reorder", PayloadType: typeof(ReorderTasksRequest), Revision: true),
+        new("task automation", "task-automation", true, typeof(TaskAutomationPatch), Revision: true),
         new("task remove", "task-remove", true, Revision: true, Confirmation: true),
         new("task enable", "task-enable", true, Revision: true, Flag: true),
         new("task disable", "task-enable", true, Revision: true, Flag: false),
@@ -35,6 +39,12 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         new("settings get", "settings-get"),
         new("settings set", "settings-set", PayloadType: typeof(ApplicationSettings), Revision: true),
         new("settings patch", "settings-patch", PayloadType: typeof(ApplicationSettingsPatch), Revision: true),
+        new("alerts host set", "alerts-host-set", true, typeof(HostAlertOverride), Revision: true),
+        new("alerts host clear", "alerts-host-clear", true, Revision: true, Confirmation: true),
+        new("alerts task set", "alerts-task-set", true, typeof(TaskAlertOverride), Revision: true),
+        new("alerts task clear", "alerts-task-clear", true, Revision: true, Confirmation: true),
+        new("alerts get", "configuration"),
+        new("alerts set", "alerts-set", PayloadType: typeof(ResourceAlertSettings), Revision: true),
         new("host list", "configuration"), new("host show", "configuration", true),
         new("host upsert", "remote-upsert", PayloadType: typeof(RemoteHostDefinition), Revision: true),
         new("host add", "remote-add", PayloadType: typeof(RemoteHostDefinition), Revision: true),
@@ -43,12 +53,28 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         new("host status", "host-status"),
         new("monitor status", "monitoring-snapshot"), new("monitor watch", "monitoring-snapshot"),
         new("monitor history", "monitoring-history"),
+        new("monitor processes", "process-monitor"),
+        new("monitor resources", "resource-history"),
         new("recovery state", "recovery-state"),
         new("recovery resume", "recovery-resume", true, Revision: true, Confirmation: true),
+        new("autorestart maintenance status", null),
+        new("autorestart maintenance install", null, Confirmation: true),
+        new("autorestart maintenance uninstall", null, Confirmation: true),
+        new("autorestart rule enable", "auto-restart-rule-toggle", true, Revision: true, Flag: true),
+        new("autorestart rule disable", "auto-restart-rule-toggle", true, Revision: true, Flag: false),
         new("autorestart status", "auto-restart-status"),
         new("autorestart run", "auto-restart-run", true, Confirmation: true),
+        new("autorestart list", "configuration"),
+        new("autorestart show", "configuration", true),
+        new("autorestart presets", null),
+        new("autorestart enable", "auto-restart-toggle", Revision: true, Flag: true),
+        new("autorestart disable", "auto-restart-toggle", Revision: true, Flag: false),
+        new("autorestart add", "auto-restart-add", PayloadType: typeof(AutoRestartRule), Revision: true),
+        new("autorestart update", "auto-restart-update", PayloadType: typeof(AutoRestartRule), Revision: true),
+        new("autorestart upsert", "auto-restart-upsert", PayloadType: typeof(AutoRestartRule), Revision: true),
+        new("autorestart remove", "auto-restart-remove", true, Revision: true, Confirmation: true),
         new("daemon status", "ping"), new("daemon start", null), new("daemon stop", "shutdown"),
-        new("operation show", "operation", true), new("doctor", "doctor"),
+        new("operation show", "operation", true), new("doctor", "doctor"), new("schema", null),
         new("startup operation inspect", "startup-operation-inspect", true),
         new("logs sources", "log-sources"), new("logs path", "configuration"),
         new("logs exceptions", "exception-logs"), new("logs", "logs"),
@@ -56,10 +82,18 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         new("startup rebuild-preview", null, PayloadType: typeof(StartupRebuildInput)),
         new("startup inspect", "startup-inspect", true, typeof(StartupInspectionRequest), Revision: true),
         new("startup adopt", "startup-adopt", true, typeof(StartupAdoptionRequest), Revision: true, Confirmation: true),
-        new("startup self status", "startup-self-status"), new("startup boot status", "startup-boot-status"),
-        new("startup boot uninstall", null, Confirmation: true),
+        new("startup disable", "startup-disable", Confirmation: true),
+        new("startup restore", "startup-restore", true, Confirmation: true),
+        new("startup rebuild", "startup-rebuild", true, typeof(StartupRebuildInput), Confirmation: true),
+        new("startup self status", "startup-self-status"),
         new("startup self prepare", "startup-self-prepare", true),
         new("startup self set", "startup-self-set", PayloadType: typeof(SelfStartupMutationRequest), Confirmation: true),
+        new("startup self enable", "startup-self-toggle", Confirmation: true, Flag: true),
+        new("startup self disable", "startup-self-toggle", Confirmation: true, Flag: false),
+        new("startup boot status", "startup-boot-status"),
+        new("startup boot install", null, Confirmation: true),
+        new("startup boot uninstall", null, Confirmation: true),
+        new("startup boot start", null, Confirmation: true),
     ];
 
     public static CliArguments Parse(string[] args)
@@ -73,9 +107,9 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
             if (!literals && token == "--") { literals = true; continue; }
             if (literals || !token.StartsWith("--", StringComparison.Ordinal)) { words.Add(token); continue; }
             var pair = token[2..].Split('=', 2);
-            var flag = pair[0] is "json" or "yes" or "non-interactive" or "help" or "version" or "follow" or "from-start" or "raw" or "native";
+            var flag = pair[0] is "json" or "yes" or "non-interactive" or "help" or "version" or "follow" or "from-start" or "raw" or "native" or "recent-v2";
             if (!flag && pair[0] is not ("root" or "timeout" or "expected-revision" or "operation-id" or "file"
-                or "window" or "buckets" or "interval" or "count" or "source" or "task" or "level" or "since" or "tail" or "cursor" or "export"
+                or "window" or "buckets" or "interval" or "count" or "source" or "task" or "host" or "level" or "since" or "tail" or "cursor" or "export"
                 or "scope" or "type" or "state" or "search" or "limit")) { throw new ArgumentException($"Unknown option --{pair[0]}."); }
             if (flag && pair.Length != 1) { throw new ArgumentException($"--{pair[0]} does not take a value."); }
             var value = flag ? "true" : pair.Length == 2 ? pair[1]
@@ -96,13 +130,23 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
             ?? throw new ArgumentException("Unknown command. Run vigil --help.");
         var rest = words.Skip(route.Key.Split(' ').Length).ToArray();
         var history = route.Key == "monitor history";
-        if (rest.Length > (route.NeedsName || history || route.Key == "host status" ? 1 : 0) || route.NeedsName && rest.Length != 1
-            || history && rest.Length != 1 && !options.ContainsKey("file"))
+        var resources = route.Key == "monitor resources";
+        var startupDisable = route.Key == "startup disable";
+        if (rest.Length > (route.NeedsName || history || startupDisable || route.Key == "host status" ? 1 : 0) || route.NeedsName && rest.Length != 1
+            || history && rest.Length != 1 && !options.ContainsKey("file")
+            || startupDisable && rest.Length != 1 && !options.ContainsKey("file"))
         { throw new ArgumentException($"Invalid arguments for {route.Key}."); }
+        if (startupDisable && rest.Length == 1 && options.ContainsKey("file"))
+        { throw new ArgumentException("Use either an entry ID or --file JSON for startup disable, not both."); }
         if (options.ContainsKey("native"))
         {
             if (route.Key != "startup inspect") { throw new ArgumentException("--native only applies to startup inspect; it observes disabled shortcut slots without write authority."); }
             route = route with { Rpc = "startup-inspect-native" };
+        }
+        if (options.ContainsKey("recent-v2"))
+        {
+            if (!resources) { throw new ArgumentException("--recent-v2 only applies to monitor resources."); }
+            route = route with { Rpc = "recent-resources-v2" };
         }
         var result = new CliArguments(route, rest.FirstOrDefault(), options, json);
         if (route.Key is "monitor status" or "monitor watch")
@@ -111,6 +155,28 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
                 && !(route.Key == "monitor watch" && key is "count" or "interval")))
             { throw new ArgumentException("Monitoring accepts read-only transport options, local --task and watch --count/--interval only; no payload or mutation options."); }
         }
+        if (resources)
+        {
+            if (options.Keys.Any(key => key is not ("root" or "json" or "timeout" or "non-interactive" or "file" or "task" or "host" or "source" or "window" or "buckets" or "recent-v2")))
+            { throw new ArgumentException("Resource history accepts read-only transport options, --file, or --task/--host/--source/--window/--buckets/--recent-v2."); }
+            if (options.ContainsKey("file") && new[] { "task", "host", "source", "window", "buckets" }.Any(options.ContainsKey))
+            { throw new ArgumentException("Use either --file QUERY_JSON or named options for monitor resources, not both."); }
+            if (options.ContainsKey("task") && options.ContainsKey("host"))
+            { throw new ArgumentException("Choose either --task or --host for monitor resources, not both."); }
+            if (result.Option("source") is { } resSource && resSource is not ("recent" or "durable"))
+            { throw new ArgumentException("Resource --source must be recent or durable."); }
+            if (result.Option("window") is { } resWindow && resWindow is not ("5m" or "15m" or "1h" or "6h" or "24h" or "7d" or "30d"))
+            { throw new ArgumentException("Resource --window must be 5m, 15m, 1h, 6h, 24h, 7d, or 30d."); }
+        }
+        if (route.Key == "alerts get")
+        {
+            if (options.Keys.Any(key => key is not ("root" or "json" or "timeout" or "non-interactive" or "host" or "task")))
+            { throw new ArgumentException("alerts get accepts read-only transport options and optional --host or --task only."); }
+            if (options.ContainsKey("host") && options.ContainsKey("task"))
+            { throw new ArgumentException("Choose either --host or --task for alerts get, not both."); }
+        }
+        if (route.Key is "schema" or "autorestart presets" && options.Keys.Any(key => key is not ("json" or "non-interactive")))
+        { throw new ArgumentException($"{route.Key} is local and accepts --json and --non-interactive only."); }
         if (route.Key == "logs exceptions")
         {
             if (options.Keys.Any(key => key is not ("root" or "json" or "timeout" or "non-interactive" or "level" or "search")))
@@ -118,8 +184,15 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
             if (result.Option("level") is { } level && !new[] { "warning", "error", "critical" }.Contains(level, StringComparer.OrdinalIgnoreCase))
             { throw new ArgumentException("Exception --level must be warning, error or critical."); }
         }
-        if (route.Key == "startup boot uninstall" && options.Keys.Any(key => key is not ("yes" or "json" or "non-interactive")))
-        { throw new ArgumentException("Machine-wide boot removal accepts --yes, --json and --non-interactive only."); }
+        if (route.Key is "startup boot uninstall" or "startup boot start" or "autorestart maintenance uninstall"
+            && options.Keys.Any(key => key is not ("yes" or "json" or "non-interactive")))
+        { throw new ArgumentException($"{route.Key} accepts --yes, --json and --non-interactive only."); }
+        if (route.Key is "startup boot install" or "autorestart maintenance install"
+            && options.Keys.Any(key => key is not ("root" or "yes" or "json" or "non-interactive")))
+        { throw new ArgumentException($"{route.Key} accepts --root, --yes, --json and --non-interactive only."); }
+        if (route.Key == "autorestart maintenance status"
+            && options.Keys.Any(key => key is not ("root" or "json" or "non-interactive")))
+        { throw new ArgumentException("autorestart maintenance status accepts --root, --json and --non-interactive only."); }
         if (route.Key == "startup rebuild-preview" && options.Keys.Any(key => key is not ("file" or "json" or "timeout" or "non-interactive")))
         { throw new ArgumentException("Local rebuild preview accepts --file, --json, --timeout and --non-interactive only."); }
         if (route.Key == "startup self prepare")
@@ -145,18 +218,22 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         { throw new CliAuthorizationException("This operation requires explicit --yes; no interactive prompt is opened."); }
         if (route.PayloadType is not null && result.Option("file") is null) { throw new ArgumentException("This command requires --file PATH (or --file - for stdin; config validate/apply use YAML, others use JSON)."); }
         if (options.ContainsKey("raw") && route.Key != "config show") { throw new ArgumentException("--raw only applies to config show."); }
-        if (options.ContainsKey("file") && route.PayloadType is null && !history) { throw new ArgumentException("--file is not valid for this command."); }
+        if (options.ContainsKey("file") && route.PayloadType is null && !history && !resources && !startupDisable) { throw new ArgumentException("--file is not valid for this command."); }
         if (history && options.ContainsKey("file") && rest.Length != 0) { throw new ArgumentException("Use either a history task name or --file, not both."); }
         foreach (var key in new[] { "window", "buckets" })
         {
-            if (options.ContainsKey(key) && (!history || options.ContainsKey("file"))) { throw new ArgumentException($"--{key} only applies to named history queries."); }
+            if (options.ContainsKey(key) && (!history && !resources || options.ContainsKey("file"))) { throw new ArgumentException($"--{key} only applies to named history/resource queries."); }
         }
-        if (result.Option("window") is { } window && window is not ("24h" or "7d" or "30d")) { throw new ArgumentException("--window must be 24h, 7d, or 30d."); }
+        if (history && result.Option("window") is { } window && window is not ("24h" or "7d" or "30d")) { throw new ArgumentException("--window must be 24h, 7d, or 30d."); }
         CheckNumber("buckets", 1, 1000); CheckNumber("count", 1, 10000); CheckNumber("interval", 1, 3600); CheckNumber("tail", 1, 200);
+        if (options.ContainsKey("host") && !resources && route.Key != "alerts get")
+        { throw new ArgumentException("--host only applies to monitor resources or alerts get."); }
         foreach (var key in new[] { "follow", "from-start", "source", "task", "level", "since", "tail", "cursor", "export" })
-        { if (options.ContainsKey(key) && route.Key != "logs" && !(route.Key == "logs exceptions" && key == "level")
-                && !(key == "task" && route.Key is "monitor status" or "monitor watch"))
-            { throw new ArgumentException(key == "task" ? "--task only applies to logs or monitor status/watch." : $"--{key} only applies to logs."); } }
+        { if (options.ContainsKey(key) && route.Key != "logs"
+                && !(route.Key == "logs exceptions" && key == "level")
+                && !(key == "task" && route.Key is "monitor status" or "monitor watch" or "monitor resources" or "alerts get")
+                && !(key == "source" && resources))
+            { throw new ArgumentException(key == "task" ? "--task only applies to logs, monitor status/watch/resources, or alerts get." : $"--{key} only applies to logs."); } }
         if (options.ContainsKey("from-start") && options.ContainsKey("cursor"))
         { throw new ArgumentException("Choose --from-start for a new read, or --cursor to continue one."); }
         if (options.ContainsKey("follow") && options.ContainsKey("export"))

@@ -39,8 +39,8 @@ public sealed partial class StartupMutationAdapterTests
             {
                 var requested = JsonSerializer.Deserialize<string[]>(ReadCrashInput(root, "elevated-denied-request.json", 8192))
                     ?? throw new IOException("No rejected-command fixture request.");
-                if (requested.Length == 0 || requested[0] is not ("startup-disable" or "startup-restore" or "startup-rebuild"))
-                { throw new InvalidOperationException("The fixture may invoke only retired startup commands, never a boot task."); }
+                if (requested.Length == 0 || requested[0] is not ("startup-unknown" or "unknown-command" or "INSTALL-BOOT"))
+                { throw new InvalidOperationException("The fixture may invoke only unsupported test commands, never a boot task."); }
                 var assemblyPath = typeof(StartupMutationAdapterTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                     .Single(attribute => attribute.Key == "ElevatedAssemblyPath").Value!;
                 assemblyPath = Path.GetFullPath(assemblyPath);

@@ -31,7 +31,7 @@ internal static class CliHelp
         var text = new StringBuilder().AppendLine($"vigil {topic}");
         if (route is not null)
         {
-            var prefix = IsLocalStartupCommand(topic) ? "Usage: vigil " : "Usage: vigil [--root DIR] ";
+            var prefix = IsLocalNoRootCommand(topic) ? "Usage: vigil " : "Usage: vigil [--root DIR] ";
             text.AppendLine(prefix + Usage(route));
             text.AppendLine(Details(route.Key));
             if (route.Revision)
@@ -61,22 +61,51 @@ internal static class CliHelp
         }
         if (topic == "startup" || topic.StartsWith("startup ", StringComparison.Ordinal))
         {
-            text.AppendLine("Not implemented: startup disable/restore/rebuild and startup boot install. Self changes use prepare + set, not enable/disable aliases.");
+            text.AppendLine("Startup management covers list, inspect, adopt, disable, restore, rebuild, rebuild-preview, self registration (enable/disable and prepare/set), and boot tasks (status/install/uninstall/start).");
         }
         if (topic == "config")
         {
             text.AppendLine("Configuration YAML schema & AI workflow: run vigil help skill.");
         }
-        if (IsLocalStartupCommand(topic))
-        { text.AppendLine(topic == "startup boot uninstall" ? "Options: --yes --json --non-interactive --help" : "Options: --file PATH|- --json --timeout SECONDS --non-interactive --help"); }
+        if (IsLocalNoRootCommand(topic))
+        {
+            text.AppendLine(topic switch
+            {
+                "startup rebuild-preview" => "Options: --file PATH|- --json --timeout SECONDS --non-interactive --help",
+                "schema" or "autorestart presets" => "Options: --json --non-interactive --help",
+                _ => "Options: --yes --json --non-interactive --help",
+            });
+        }
         else text.AppendLine("Global: --root DIR --json --timeout SECONDS (>0..600, default 30) --non-interactive --help --version");
         text.AppendLine("Help is local: no root resolution, stdin/file reads, Agent connection, daemon start or UAC. Quote names with spaces; -- ends option parsing.");
         text.AppendLine("Exit: 0 success; 1 execution/partial failure; 2 input; 3 connection/protocol; 4 permission/confirmation; 5 conflict; 6 timeout/cancel/unknown. Ctrl+C ends watch/follow with 0.");
-        text.AppendLine("Use vigil help COMMAND, vigil help skill (AI skill & config schema), or vigil --help.");
+        text.AppendLine("Use vigil help COMMAND, vigil help skill (AI skill & config schema), vigil schema --json, or vigil --help.");
         return text.ToString().TrimEnd();
     }
 
-    private static bool IsLocalStartupCommand(string topic) => topic is "startup boot uninstall" or "startup rebuild-preview";
+    internal static object BuildSchema(string version) => new
+    {
+        schemaVersion = 1,
+        product = "vigil",
+        version,
+        commands = CliArguments.Routes.Select(route => new
+        {
+            command = route.Key,
+            rpc = route.Rpc,
+            usage = (IsLocalNoRootCommand(route.Key) ? "vigil " : "vigil [--root DIR] ") + Usage(route),
+            summary = Details(route.Key),
+            requiresName = route.NeedsName,
+            requiresFile = route.PayloadType is not null,
+            requiresRevision = route.Revision,
+            requiresConfirmation = route.Confirmation,
+            isMutation = route.Rpc is not null && AgentProtocol.IsMutation(route.Rpc),
+            localOnly = route.Rpc is null,
+        }).ToArray(),
+    };
+
+    private static bool IsLocalNoRootCommand(string topic) => topic is
+        "startup boot uninstall" or "startup boot start" or "startup rebuild-preview"
+        or "autorestart maintenance uninstall" or "autorestart presets" or "schema";
 
     private static string Usage(CliRoute route)
     {
@@ -85,10 +114,17 @@ internal static class CliHelp
             "startup self prepare" => " enable|disable",
             "operation show" or "startup operation inspect" => " UUIDv7",
             "startup inspect" or "startup adopt" => " ENTRY_ID",
+            "startup disable" => " (ENTRY_ID | --file JSON)",
+            "startup restore" or "startup rebuild" => " BACKUP_ID",
             "host show" or "host remove" => " ID",
-            "autorestart run" => " RULE_ID",
+            "alerts host set" or "alerts host clear" => " HOST_ID",
+            "alerts task set" or "alerts task clear" => " TASK_NAME",
+            "alerts get" => " [--host ID | --task NAME]",
+            "autorestart run" or "autorestart show" or "autorestart remove"
+                or "autorestart rule enable" or "autorestart rule disable" => " RULE_ID",
             "host status" => " [ID]",
             "monitor history" => " (NAME [--window 24h|7d|30d] [--buckets 1..1000] | --file QUERY_JSON)",
+            "monitor resources" => " ([--task NAME | --host ID] [--source recent|durable] [--window 5m|15m|1h|6h|24h|7d|30d] [--buckets 1..1000] [--recent-v2] | --file QUERY_JSON)",
             _ => route.NeedsName ? " NAME" : "",
         };
         var input = route.PayloadType is null ? "" : route.PayloadType == typeof(ConfigurationDocumentRequest) ? " --file YAML" : " --file JSON";
@@ -99,8 +135,11 @@ internal static class CliHelp
     private static string Details(string key) => key switch
     {
         "task add" => "Adds configuration, not an explicit launch. Review executable, arguments, health and launch settings; existing automatic policies may subsequently run tasks. The example path is a placeholder, not a runnable fixture.",
+        "task update" => "Updates or renames an existing task in autorun.yaml using UpdateTaskRequest ({originalName, task}) and CAS revision.",
+        "task reorder" => "Reorders tasks in autorun.yaml to match ReorderTasksRequest ({orderedNames}) with CAS revision.",
+        "task automation" => "Updates per-task startOnAppLaunch and/or autoRecover policy overrides using TaskAutomationPatch JSON and CAS revision.",
         "task list" or "task show" => "Reads configured tasks/current Agent status. Use --json for complete fields; an unavailable observation is not health.",
-        "task start" or "task stop" or "task restart" or "task start-missing" => "Explicit workload action through the already-running Agent. Inspect per-task results; a partial failure is not success for every task.",
+        "task start" or "task stop" or "task restart" or "task start-missing" or "task start-on-app-launch" => "Explicit workload action through the already-running Agent. Inspect per-task results; a partial failure is not success for every task.",
         "task remove" => "Removes this root's task configuration. Does not remove independent native/other-root startup entries.",
         "task enable" or "task disable" => "Changes the configured enabled flag using the current workspace revision.",
         "task track" or "task untrack" => "Changes expected-running tracking, not an immediate start/stop. Recovery still depends on policy and eligibility.",
@@ -108,14 +147,22 @@ internal static class CliHelp
         "config show" => "Optional: --raw. Without --json, raw emits verbatim YAML to stdout and revision to stderr. --raw --json returns a byte-preserving base64url snapshot.",
         "config validate" or "config apply" => "Input is the complete YAML document (maximum 40 KiB), not a JSON wrapper or patch. Start from config show --raw. validate reports known-field differences without committing; apply replaces the document, preserving submitted bytes/comments/unknowns, not omitted old content. Separate overrides/preferences remain in effect.",
         "settings get" => "Returns the workspace snapshot. The complete preference object is data.preferences; revision is in the outer JSON envelope.",
-        "settings set" => "Replaces the complete preferences object using snake_case keys. Copy data.preferences from settings get --json and preserve remote_hosts/log_sources/unknown settings. Do not use an empty template to edit one flag; prefer settings patch.",
+        "settings set" => "Replaces the complete preferences object using snake_case keys. Copy data.preferences from settings get --json and preserve remote_hosts/log_sources/alert_settings/auto_restart_settings/unknown settings. Do not use an empty template to edit one flag; prefer settings patch, alerts, or autorestart commands.",
         "settings patch" => "Changes only supplied policy flags using camelCase keys: autoRecoverFailedTasks and autoStartMissingOnLaunch. Unspecified flags, hosts and log sources are preserved.",
+        "alerts get" => "Reads configured resource alert thresholds. Pass --host ID (or local) or --task NAME to also see the resolved effective thresholds.",
+        "alerts set" => "Replaces alert_settings (snake_case ResourceAlertSettings JSON) while preserving hosts, log_sources and auto_restart_settings.",
+        "alerts host set" => "Sets or updates a per-host alert threshold override (HostAlertOverride JSON, snake_case) for 'local' or a configured remote host ID.",
+        "alerts host clear" => "Clears the per-host alert threshold override for HOST_ID so it inherits global defaults.",
+        "alerts task set" => "Sets or updates a per-task alert threshold override (TaskAlertOverride JSON, snake_case) for a configured task.",
+        "alerts task clear" => "Clears the per-task alert threshold override for TASK_NAME so it inherits global defaults.",
         "host list" or "host show" => "Reads this root's configured remote definitions, not a network discovery scan.",
         "host add" or "host update" or "host upsert" => "Input is a complete remote definition with an explicit stable id. add rejects existing IDs; update rejects absent IDs and replaces the full definition; upsert creates/replaces. The disabled example uses a documentation address; configure your own known_hosts file before enabling it.",
         "host remove" => "Removes the configured remote definition for ID, not a machine or its workloads.",
         "host status" => "Without ID reads the local host; ID selects a configured enabled remote. No ad-hoc host or command. Unavailable sources return exit 1/available=false/observedAt=null, not healthy zero values.",
         "monitor status" or "monitor watch" => "Options: --task NAME (exact case-insensitive name, not a wildcard). watch also accepts --interval 1..3600 (seconds), --count 1..10000 (snapshots). Agent/host/group availability stays global; empty filtered data does not prove health or existence. Reads existing samples; no workload action.",
         "monitor history" => "Choose a task name or a complete JSON query, never both. Named options: --window 24h|7d|30d and --buckets 1..1000. Missing intervals stay unknown; observed availability is not an SLA.",
+        "monitor processes" => "Reads live managed process instances, PIDs, CPU, memory and thread counts via the running Agent.",
+        "monitor resources" => "Queries CPU/memory/disk/network resource history for the local host, a task (--task NAME), or a remote host (--host ID). Supports --source recent|durable, --window 5m|15m|1h|6h|24h|7d|30d, --buckets 1..1000, --recent-v2, or a raw --file QUERY_JSON.",
         "logs" => "Options: --task NAME OR --source ID; --level LEVEL; --since ISO_WITH_OFFSET; --tail 1..200; --from-start OR --cursor TOKEN; --follow [--interval 1..3600] [--count 1..10000]; --export NEW_LOCAL_FILE. Default source: control:agent. Export writes one bounded NDJSON page, never overwrites and cannot follow. Business files must be configured; WSL journal/Windows Event providers remain unavailable.",
         "logs sources" => "Lists available/configured log sources and their limitations; no implicit workload start.",
         "logs path" => "Queries the configured log directory via the Agent.",
@@ -124,17 +171,33 @@ internal static class CliHelp
         "recovery resume" => "Explicitly clears the eligible task's recovery pause with revision from recovery state. An unresolved local hint blocks submission; query the original operation after an uncertain result.",
         "autorestart status" => "Reads live auto-restart status, elevated maintenance channel availability, matched process metrics, and last/next scheduled execution for each configured rule.",
         "autorestart run" => "Immediately executes the configured auto-restart rule RULE_ID via the running Agent (works even if the rule is currently disabled). Requires explicit --yes.",
+        "autorestart list" or "autorestart show" => "Reads configured auto-restart settings and rule definitions from the workspace.",
+        "autorestart presets" => "Lists built-in auto-restart rule presets locally (dwm, explorer /factory, dopus); does not require an Agent.",
+        "autorestart enable" or "autorestart disable" => "Enables or disables automatic rule evaluation globally in auto_restart_settings using CAS revision.",
+        "autorestart add" or "autorestart update" or "autorestart upsert" => "Adds, updates, or upserts an AutoRestartRule (snake_case JSON with explicit id) in auto_restart_settings with CAS revision.",
+        "autorestart remove" => "Removes the configured auto-restart rule RULE_ID from auto_restart_settings with CAS revision and --yes.",
+        "autorestart rule enable" or "autorestart rule disable" => "Enables or disables a single auto-restart rule RULE_ID with CAS revision.",
+        "autorestart maintenance status" => @"Reads the local Windows scheduled task \Vigil\Maintenance status and whether it matches --root.",
+        "autorestart maintenance install" => @"Installs or updates \Vigil\Maintenance for --root from an already elevated console. Requires --yes; no UAC dialog is opened.",
+        "autorestart maintenance uninstall" => @"Removes \Vigil\Maintenance from an already elevated console. Requires --yes; an absent task succeeds with removed=false.",
         "daemon start" => "Explicitly starts the root's Agent. Other commands never implicitly perform this action.",
         "daemon status" => "Queries the existing Agent handshake/status without starting it.",
         "daemon stop" => "Stops monitoring, NOT managed workloads. A consumed shutdown receipt does not prove the current Agent stopped.",
         "operation show" => "Queries the original operation receipt in the same root. Historical completion is not current native state and never clears self/recovery pending hints. This legacy query may acquire the workspace lease and clean orphan journal temporary files; startup operation inspect has a separate strictly read-only diagnostic contract.",
         "doctor" => "Returns current diagnostic checks and real failures through the existing Agent; use --json for full data.",
+        "schema" => "Emits the machine-readable CLI command schema locally without connecting to the Agent or resolving a workspace root.",
+        "startup boot install" => @"Deploys the workspace's validated config to ProgramData\Vigil\Boot and registers \Vigil\Boot from an already elevated console. Requires --yes; no UAC dialog is opened.",
         "startup boot uninstall" => @"Remove only the fixed Windows task \Vigil\Boot. Requires an already elevated console and --yes. An absent task succeeds with removed=false. No UAC dialog is opened.",
+        "startup boot start" => @"Triggers the installed Windows task \Vigil\Boot immediately from an already elevated console. Requires --yes; no UAC dialog is opened.",
         "startup rebuild-preview" => "Validate explicit target, arguments and workingDirectory offline. Returns normalized input and inputDigest; target availability stays not_checked.",
         "startup list" => "Options: --scope all|user|machine; --type all|registry|shortcut; --state all|active|disabled|managed; managed selects entries tracked by this configuration before the result limit; --search TEXT; --limit 1..200. active means configured, not running. revision describes managed configuration, NOT global Windows startup CAS. Preserve errors, unknown counts and truncation.",
-        "startup inspect" => "Read-only. --native opts into schema 2 fixed-slot observations for disabled shortcuts; default is schema 1 metadata review. Build source/name/isDisabled/metadataDigest from one selected startup list entry; use that list's revision. Digest/present slots are not historical identity or write authority. Unknown observations keep diagnostic data with nonzero exit. No --yes/--operation-id; native actions remain blocked.",
+        "startup inspect" => "Read-only. --native opts into schema 2 fixed-slot observations for disabled shortcuts; default is schema 1 metadata review. Build source/name/isDisabled/metadataDigest from one selected startup list entry; use that list's revision. No --yes/--operation-id.",
         "startup adopt" => "JSON contains expectedEntry (complete selected startup list entry) and task (reviewed task-add form). Rechecks metadata and writes ONLY this root's task configuration; no native changes or explicit execution. --yes acknowledges possible duplicate launch by independent launchers, not exclusive ownership. Re-read/review conflicts, never auto-retry.",
+        "startup disable" => "Backs up and disables an active Windows startup entry via the running Agent. Specify ENTRY_ID from startup list or --file JSON ({source, name, origin}). Machine-wide entries require an elevated Agent. Requires --yes.",
+        "startup restore" => "Restores a previously disabled Windows startup entry from its backup ledger record (BACKUP_ID or backup:ID) via the running Agent. Machine-wide entries require an elevated Agent. Requires --yes.",
+        "startup rebuild" => "Rebuilds a disabled shortcut startup entry (BACKUP_ID or backup:ID) at its original startup folder path using explicit StartupRebuildInput JSON ({target, arguments, workingDirectory}) and records disposition=rebuilt. Requires --yes.",
         "startup self status" or "startup boot status" => "Read-only global registration metadata, not binary trust, actual launch or workload liveness. Self enabled remains unknown; boot enabled is the Scheduler setting. No --yes or writes.",
+        "startup self enable" or "startup self disable" => "Enables or disables Vigil logon auto-start in HKCU Run for this workspace via the running Agent (equivalent to the GUI logon auto-start menu item). Requires --yes.",
         "startup self prepare" => "Read-only point-in-time preparation for enable or disable. Requires no file/revision/confirmation/operation ID. Save ONLY fresh JSON.data; review enabled/context/fingerprint before self set. Existing/unreadable local pending hints block preparation. Integrity checks are not publisher certification.",
         "startup self set" => "Consumes ONLY reviewed JSON.data from fresh startup self prepare; there is no safe fabricated template. Strict schema 1 requires enabled, confirmed, targetContextId and expectedRegistration (no unknown/duplicate/case-aliased/missing fields). File confirmation never substitutes for this invocation's --yes. Only the current server package's fixed GUI/current actor/root may qualify; no arbitrary exe/key/SID. No auto-prepare, refresh, retry, daemon/UAC or target launch. Existing/unreadable pending hints block submission; never clear or replay them to retry. Reserves the shared pending hint and prints its admitted operation ID on stderr before exchange, also with --json. After timeout/disconnect/unknown retain that ID and query operation show; queries/replay/matching state never clear the hint. Historical success is not current native state; Self registration cannot change Boot.",
         "startup operation inspect" => "Strictly read-only diagnostic of an existing startup-disable UUIDv7; no replay, native writes, finalization or mutation flags. Exit 0 means complete diagnostic, NOT original success/authority. Unknown/busy/timeout/cancel: 6; missing/unverifiable: 1; permission: 4. Retain partial data when supplied; never upgrade unknown or infer write eligibility.",
@@ -144,9 +207,11 @@ internal static class CliHelp
     private static string? SchemaSupplement(string key) => key switch
     {
         "config validate" or "config apply" => YamlSchemaSection,
-        "task add" => TaskAddSchemaSection,
+        "task add" or "task update" => TaskAddSchemaSection,
         "settings set" => SettingsSetSchemaSection,
         "host add" or "host update" or "host upsert" => HostSchemaSection,
+        "autorestart add" or "autorestart update" or "autorestart upsert" => AutoRestartRuleSchemaSection,
+        "alerts set" or "alerts host set" or "alerts task set" => AlertSchemaSection,
         _ => null,
     };
 
@@ -207,9 +272,15 @@ internal static class CliHelp
         3) JSON Payload DTO Schemas (`--file PATH` or `--file -`):
            - task add (`AddTaskRequest`, camelCase keys):
              `{"name","type","description","executable","arguments":[],"workingDirectory","distro","service","command","dependsOn":[],"startupDelay":5,"healthType","healthPattern","healthHost","healthPort":null,"healthTimeoutSeconds":30,"launch":{"runAs":"current_user","trigger":"logon","windowMode":"hidden","lifecycle":"tracked"},"expectedRunning":false,"startOnAppLaunch":null,"autoRecover":null}`
+           - task update (`UpdateTaskRequest`, camelCase): `{"originalName":"old-name","task":{...AddTaskRequest...}}`
+           - task reorder (`ReorderTasksRequest`, camelCase): `{"orderedNames":["task-a","task-b"]}`
+           - task automation (`TaskAutomationPatch`, camelCase): `{"startOnAppLaunch":true,"autoRecover":false}`
            - settings patch (`ApplicationSettingsPatch`, camelCase): `{"autoStartMissingOnLaunch":true,"autoRecoverFailedTasks":true}`
-           - settings set (`ApplicationSettings`, snake_case): `{"auto_start_missing_on_launch":false,"auto_recover_failed_tasks":false,"remote_hosts":[...],"log_sources":[{"id":"app-log","kind":"file","taskName":null,"path":"logs\\app.log"}],"alert_settings":{...}}`
+           - settings set (`ApplicationSettings`, snake_case): `{"auto_start_missing_on_launch":false,"auto_recover_failed_tasks":false,"remote_hosts":[...],"log_sources":[{"id":"app-log","kind":"file","taskName":null,"path":"logs\\app.log"}],"alert_settings":{...},"auto_restart_settings":{"enabled":false,"rules":[...]}}`
+           - alerts host/task set (`HostAlertOverride` / `TaskAlertOverride`, snake_case): `{"enabled":true,"cpu_percent":85,"memory_percent":85,"storage_percent":90,"cpu_sustain_seconds":60}`
+           - autorestart add/update/upsert (`AutoRestartRule`, snake_case): `{"id","name","enabled":false,"target_kind":"managed_task|process","task_name":null,"process_name":"dwm","action_mode":"restart_task|terminate_only|terminate_and_relaunch","schedule_kind":"none|interval|daily","interval_minutes":60,"daily_time":"04:00","sustain_seconds":60,"cooldown_minutes":30}`
            - host add/update/upsert (`RemoteHostDefinition`, snake_case): `{"id","name","enabled":false,"platform":"linux|windows","host","port":22,"user_name","authentication":"ssh_agent|private_key","identity_file":null,"known_hosts_file","connect_timeout_seconds":10,"command_timeout_seconds":20}`
+           - Full machine-readable command index: `vigil schema --json`.
         """;
 
     private const string YamlSchemaSection = """
@@ -246,9 +317,31 @@ internal static class CliHelp
         Schema (`ApplicationSettings`, snake_case top-level keys):
           auto_start_missing_on_launch (bool), auto_recover_failed_tasks (bool),
           remote_hosts (RemoteHostDefinition[]), log_sources ([{"id":"...","kind":"file","taskName":null,"path":"..."}]),
-          alert_settings ({"enabled":true,"cpu_sustain_seconds":60,"host_cpu_percent":85,"host_memory_percent":85,"host_storage_percent":90,"process_cpu_percent":85,"process_memory_percent":25,"process_memory_mb":2048,"host_overrides":{},"task_overrides":{}}).
-          For modifying only booleans without touching hosts/logs, prefer `vigil settings patch`.
+          alert_settings ({"enabled":true,"cpu_sustain_seconds":60,"notification_cooldown_minutes":10,"host_cpu_percent":85,"host_memory_percent":85,"host_storage_percent":90,"process_cpu_percent":85,"process_memory_percent":25,"process_memory_mb":2048,"host_overrides":{},"task_overrides":{}}),
+          auto_restart_settings ({"enabled":false,"rules":[AutoRestartRule]}).
+          For targeted updates without replacing the whole object, prefer `vigil settings patch`, `vigil alerts ...`, or `vigil autorestart ...`.
           Full guide: run `vigil help skill`.
+        """;
+
+    private const string AutoRestartRuleSchemaSection = """
+        Schema (`AutoRestartRule`, snake_case keys):
+          Required: id (1..64 ASCII letters/digits/-/_/.), name (1..120), enabled (bool),
+                    target_kind ("managed_task"|"process"), action_mode ("restart_task"|"terminate_only"|"terminate_and_relaunch").
+          Target fields: task_name (for managed_task) OR process_name (for process, e.g. "dwm"), optional command_line_contains, require_elevation (bool),
+                         executable_path / arguments / working_directory (optional for terminate_and_relaunch).
+          Triggers: schedule_kind ("none"|"interval"|"daily"), interval_minutes (5..43200), daily_time ("HH:mm"),
+                    cpu_percent_threshold (0..100), memory_mb_threshold, handle_count_threshold, inactive_handle_count_threshold,
+                    sustain_seconds (0..3600, default 60), cooldown_minutes (1..10080, default 30).
+        """;
+
+    private const string AlertSchemaSection = """
+        Schema (`ResourceAlertSettings` / `HostAlertOverride` / `TaskAlertOverride`, snake_case keys):
+          ResourceAlertSettings: enabled, cpu_sustain_seconds (0..3600), notification_cooldown_minutes (0..1440),
+            host_cpu_percent / host_memory_percent / host_storage_percent (1..100),
+            process_cpu_percent / process_memory_percent (1..100), process_memory_mb (0..1048576),
+            host_overrides (map<hostId, HostAlertOverride>), task_overrides (map<taskName, TaskAlertOverride>).
+          HostAlertOverride: enabled?, cpu_percent?, memory_percent?, storage_percent?, cpu_sustain_seconds?.
+          TaskAlertOverride: enabled?, cpu_percent?, memory_percent?, memory_mb?, cpu_sustain_seconds?.
         """;
 
     private const string HostSchemaSection = """
@@ -414,6 +507,7 @@ internal static class CliHelp
           "alert_settings": {
             "enabled": true,
             "cpu_sustain_seconds": 60,
+            "notification_cooldown_minutes": 10,
             "host_cpu_percent": 85,
             "host_memory_percent": 85,
             "host_storage_percent": 90,
@@ -426,6 +520,23 @@ internal static class CliHelp
             "task_overrides": {
               "example-api": {"cpu_percent": 75, "memory_percent": 30, "memory_mb": 4096}
             }
+          },
+          "auto_restart_settings": {
+            "enabled": false,
+            "rules": [
+              {
+                "id": "example-rule",
+                "name": "Example Process Rule",
+                "enabled": false,
+                "target_kind": "process",
+                "process_name": "notepad",
+                "action_mode": "terminate_only",
+                "schedule_kind": "interval",
+                "interval_minutes": 60,
+                "sustain_seconds": 60,
+                "cooldown_minutes": 30
+              }
+            ]
           }
         }
         ```
@@ -481,7 +592,15 @@ internal static class CliHelp
     private static string? Example(string key) => key switch
     {
         "task add" => """{"name":"example-app","type":"windows","executable":"C:\\Apps\\Example\\Example.exe","arguments":[],"expectedRunning":false}""",
+        "task update" => """{"originalName":"example-app","task":{"name":"example-app","type":"windows","executable":"C:\\Apps\\Example\\Example.exe","arguments":[],"expectedRunning":true}}""",
+        "task reorder" => """{"orderedNames":["example-app"]}""",
+        "task automation" => """{"startOnAppLaunch":true,"autoRecover":false}""",
         "settings patch" => """{"autoRecoverFailedTasks":false,"autoStartMissingOnLaunch":false}""",
+        "alerts host set" => """{"enabled":true,"cpu_percent":90,"memory_percent":90,"storage_percent":95}""",
+        "alerts task set" => """{"enabled":true,"cpu_percent":80,"memory_percent":30,"memory_mb":4096}""",
+        "autorestart add" or "autorestart update" or "autorestart upsert" => """{"id":"example-rule","name":"Example Rule","enabled":false,"target_kind":"process","process_name":"notepad","action_mode":"terminate_only","schedule_kind":"interval","interval_minutes":60,"sustain_seconds":60,"cooldown_minutes":30}""",
+        "startup disable" => """{"source":"HKCU","name":"ExampleStartup"}""",
+        "startup rebuild" or "startup rebuild-preview" => """{"target":"C:\\Apps\\Example\\Example.exe","arguments":"--minimized","workingDirectory":"C:\\Apps\\Example"}""",
         "host add" or "host update" or "host upsert" => """{"id":"example-host","name":"Example","enabled":false,"platform":"linux","host":"192.0.2.25","port":22,"user_name":"example","authentication":"ssh_agent","known_hosts_file":"C:\\Keys\\known_hosts"}""",
         _ => null,
     };
