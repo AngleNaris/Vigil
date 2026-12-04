@@ -34,7 +34,7 @@ public sealed partial class StartupManager
             // Native admission is outermost: never hold the configuration root while
             // waiting for a legacy scan/mutation. Callers must not already hold Root.
             operation?.Require(this, candidate, draft);
-            mutation = await StartupMutationLease.AcquireAsync(_paths, token).ConfigureAwait(false);
+            mutation = await StartupMutationLease.AcquireWriterAsync(_paths, draft.Source, draft.Name, token).ConfigureAwait(false);
             root = await RootWriteLease.AcquireAsync(_paths, token).ConfigureAwait(false);
             operation?.Require(this, candidate, draft);
             root.Require(_paths); EnsureNoUnresolvedTransaction(); StartupHistoryFormat.Validate(candidate);

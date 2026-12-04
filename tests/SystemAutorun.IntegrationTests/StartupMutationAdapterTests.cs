@@ -238,6 +238,24 @@ public sealed partial class StartupMutationAdapterTests
         Assert.False(File.Exists(first.Paths.StartupBackupPath)); Assert.True(File.Exists(second.Paths.StartupBackupPath));
     }
 
+    [Fact]
+    public async Task CooperatingRootsBlockTheSameNativeSlotBeforeBackupOrMutation()
+    {
+        using var first = new Fixture(); using var second = new Fixture();
+        var name = Guid.NewGuid().ToString("N");
+        first.Native.Put("HKCU", name, first.Raw);
+        using var other = new StartupManager(second.Paths, first.Native);
+        using (await StartupMutationLease.AcquireWriterAsync(first.Paths, "HKCU", name.ToUpperInvariant(), default))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => other.DisableAsync("HKCU", name, null, timeout.Token));
+            Assert.NotNull(first.Native.Get("HKCU", name));
+            Assert.False(File.Exists(second.Paths.StartupBackupPath));
+            using var independent = await StartupMutationLease.AcquireWriterAsync(second.Paths, "HKCU", name + "2", default);
+        }
+        Assert.True((await other.DisableAsync("HKCU", name, null)).Succeeded);
+    }
+
     [Theory]
     [InlineData("HKCU", RegistryHive.CurrentUser, RegistryView.Default)]
     [InlineData("HKLM", RegistryHive.LocalMachine, RegistryView.Registry64)]

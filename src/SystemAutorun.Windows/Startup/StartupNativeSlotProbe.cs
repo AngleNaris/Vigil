@@ -114,8 +114,14 @@ internal static partial class StartupNativeSlotProbe
 
     private static SafeFileHandle OpenParent(string directory, bool readSecurity = false)
     {
-        var handle = CreateFileW(directory, readSecurity ? 0x20081u : 0x81u, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
-        if (handle.IsInvalid) { var code = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(code); }
+        // Win32 requires BACKUP_SEMANTICS to pin a directory. An enabled backup
+        // privilege can satisfy that open despite a DACL denying enumeration.
+        // Reopen the pinned object with ordinary access before treating absence as evidence.
+        using var pin = CreateFileW(directory, 0, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (pin.IsInvalid) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
+        var handle = OpenNamed(pin, string.Empty, readSecurity ? 0x20081u : 0x81u,
+            share: 3, options: 0x00200001, caseSensitive: false, out var error);
+        if (error != 0) { handle.Dispose(); throw new Win32Exception(error); }
         try
         {
             if (GetFileType(handle) != 1 || !GetFileInformationByHandle(handle, out var info)
@@ -127,6 +133,11 @@ internal static partial class StartupNativeSlotProbe
     }
 
     private static SafeFileHandle OpenRelative(SafeFileHandle parent, string leaf, out int error, bool reserveDeleteAccess = false, bool caseSensitive = false, uint share = 1)
+        => OpenNamed(parent, leaf, reserveDeleteAccess ? 0x80110000u : 0x80100000u,
+            share, 0x00200020, caseSensitive, out error);
+
+    private static SafeFileHandle OpenNamed(SafeFileHandle parent, string leaf, uint access, uint share,
+        uint options, bool caseSensitive, out int error)
     {
         var text = Marshal.StringToHGlobalUni(leaf);
         var namePointer = IntPtr.Zero;
@@ -138,7 +149,7 @@ internal static partial class StartupNativeSlotProbe
                 Attributes = 0x1000u | (caseSensitive ? 0u : 0x40u) }; // Exact spelling for sensitive captures; always OBJ_DONT_REPARSE.
             // Existing objects ONLY. No mutation, backup privilege or shell parsing.
             // Captures may reserve DELETE access for a future same-handle producer.
-            var status = NtOpenFile(out var handle, reserveDeleteAccess ? 0x80110000u : 0x80100000u, ref attributes, out _, share, 0x00200020);
+            var status = NtOpenFile(out var handle, access, ref attributes, out _, share, options);
             error = status == 0 ? 0 : unchecked((int)RtlNtStatusToDosError(status));
             return handle;
         }

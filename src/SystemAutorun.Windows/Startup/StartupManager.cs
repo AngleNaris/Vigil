@@ -57,7 +57,7 @@ public sealed partial class StartupManager : IDisposable
         string? origin,
         CancellationToken cancellationToken = default)
     {
-        using var lease = await StartupMutationLease.AcquireAsync(_paths, cancellationToken).ConfigureAwait(false);
+        using var lease = await StartupMutationLease.AcquireWriterAsync(_paths, source, name, cancellationToken).ConfigureAwait(false);
         EnsureNoUnresolvedTransaction();
         var configuration = await _configurationLoader.LoadAsync(_paths.RootDirectory, cancellationToken)
             .ConfigureAwait(false);
@@ -118,6 +118,7 @@ public sealed partial class StartupManager : IDisposable
         if (record.EffectiveDisposition != "disabled")
         { throw new InvalidOperationException($"Startup backup is already {record.EffectiveDisposition}: {backupId}"); }
 
+        using var slot = await StartupMutationLease.AcquireSlotAsync(record.Source, record.Name, cancellationToken).ConfigureAwait(false);
         EnsureCanModify(record.Source);
         if (!string.Equals(record.Action, "disable", StringComparison.Ordinal))
         { throw new InvalidOperationException("Only disabled startup backups can be restored."); }
