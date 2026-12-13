@@ -297,6 +297,12 @@ public static class CliOutput
         await output.WriteLineAsync($"observed-availability: {MonitoringPercent(history.AvailabilityPercent)} | coverage: {MonitoringPercent(history.CoveragePercent)}");
         await output.WriteLineAsync($"healthy: {MonitoringSeconds(history.HealthySeconds)} | fault: {MonitoringSeconds(history.FaultSeconds)} | unknown: {MonitoringSeconds(history.UnknownSeconds)} | truncated: {history.Truncated}");
         await output.WriteLineAsync($"warning: {SafeException(history.Warning ?? "none")} | intervals: {history.Intervals?.Count.ToString() ?? "unknown"} | buckets: {history.Buckets?.Count.ToString() ?? "unknown"} (use --json for complete intervals/buckets)");
+        if (history.Coverage is { } coverage)
+        {
+            await output.WriteLineAsync($"record bounds: {coverage.FirstRecordAt?.ToString("O") ?? "unknown"} .. {coverage.LastRecordAt?.ToString("O") ?? "unknown"} | exact within window: {coverage.BoundsAreExact}");
+            await output.WriteLineAsync($"gaps: {coverage.HasGaps} | retention truncated: {coverage.RetentionTruncated} | summarized: {coverage.IsSummarized} | resolution: {coverage.ResolutionSeconds}s");
+            if (coverage.Note is not null) { await output.WriteLineAsync($"coverage note: {SafeException(coverage.Note)}"); }
+        }
         await output.WriteLineAsync("Availability is healthy/(healthy+fault) within observed time; coverage is known time/window. Values are supplied by Agent, not recomputed here. Unknown is not healthy or zero; NOT precise SLA and not service uptime.");
     }
 
@@ -310,7 +316,7 @@ public static class CliOutput
         if (preview is null) { return; }
         await output.WriteLineAsync($"rebuild input preview: {preview.ValidationScope} | target availability: {preview.TargetAvailability} | input digest: {preview.InputDigest}");
         await output.WriteLineAsync($"target: {Safe(preview.Input.Target)} | args: {Safe(preview.Input.Arguments ?? "")} | working directory: {Safe(preview.Input.WorkingDirectory ?? "--")}");
-        await output.WriteLineAsync("Proposed inputs only, not original backup data, eligibility or confirmation. Preview makes no native changes; use startup rebuild --yes to apply.");
+        await output.WriteLineAsync("Proposed inputs only, not original backup data, eligibility or confirmation. Native rebuild remains blocked during inspection. A separate startup rebuild BACKUP_ID --file JSON --yes request requires its own validation.");
     }
 
     private static string SafeException(string text, int limit = 160) => Safe(new string(text.Take(limit + 1)

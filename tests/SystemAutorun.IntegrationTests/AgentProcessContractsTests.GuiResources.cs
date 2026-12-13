@@ -52,7 +52,7 @@ public sealed partial class AgentProcessContractsTests
             Assert.Equal(agent, NativeWitness(await fixture.Client.SendAsync<AgentMonitoringSnapshot>("monitoring-snapshot")));
             await ResourceProcessEvidence(output, theme + "-first-normal-exit.json", firstExit);
 
-            await Task.Delay(TimeSpan.FromSeconds(12)); // Deliberate real 1-second sampling / 10-second flush interval, no GUI process alive.
+            await Task.Delay(TimeSpan.FromSeconds(12)); // Deliberate real 500 ms sampling / 10-second flush interval, no GUI process alive.
             var closedEnd = DateTimeOffset.UtcNow;
             var whileClosed = await RecentB();
             var closedPoints = whileClosed.Points.Where(point => point.At > closedAt && point.At < closedEnd && point.MemoryBytes > 0).ToArray();
@@ -75,13 +75,13 @@ public sealed partial class AgentProcessContractsTests
             var firstB = await secondGui.ReadAsync("b-live");
             AssertGui(firstB, "owned-recovery", witnessB.Pid);
             Assert.Equal(new[] { "owned-launch", "owned-recovery" }, firstB.SelectedNames);
-            Assert.Equal(1, firstB.Resource.SourceIntervalSeconds);
+            Assert.Equal(500, firstB.Resource.IntervalMilliseconds);
             foreach (var point in beforeClose.Points.Where(point => point.MemoryBytes > 0).Concat(closedPoints))
             { Assert.Contains(point, firstB.Resource.Points); }
             await CompareCapturedPrefix(firstB.Resource);
             var historyB = await secondGui.ReadAsync("b-history");
             AssertGui(historyB, "owned-recovery", witnessB.Pid);
-            Assert.Equal(10, historyB.Resource.SourceIntervalSeconds); Assert.True(historyB.Resource.BucketSeconds >= 10);
+            Assert.Equal(10000, historyB.Resource.IntervalMilliseconds); Assert.True(historyB.Resource.BucketSeconds >= 10);
             var historyKnown = Assert.Single(historyB.Resource.Points, point => point.SampleCount > 0);
             Assert.True(historyKnown.SampleCount >= closedDurable.Points.Sum(point => point.SampleCount));
             Assert.True(historyKnown.At >= closedDurable.Points.Where(point => point.SampleCount > 0).Max(point => point.At));
@@ -115,11 +115,11 @@ public sealed partial class AgentProcessContractsTests
                 automationPoliciesExplicitlyDisabled = true, workerWitnessCount = fixture.ReadWitnesses().Length,
                 configurationAndRecoveryBytesUnchanged = true, physicalInput = false, productionWorkloadsTouched = false };
 
-            async Task<ResourceHistoryResult> RecentB()
+            async Task<RecentResourceHistoryResult> RecentB()
             {
                 var end = DateTimeOffset.UtcNow;
-                return await fixture.Client.SendAsync<ResourceHistoryResult>("resource-history", payload:
-                    new ResourceHistoryQuery(end.AddMinutes(-5), end, 301, "owned-recovery", identityB));
+                return await fixture.Client.SendAsync<RecentResourceHistoryResult>("recent-resources-v2", payload:
+                    new ResourceHistoryQuery(end.AddMinutes(-5), end, 601, "owned-recovery", identityB));
             }
             void AssertGui(R121GuiObservation gui, string name, int workerPid)
             {
@@ -128,22 +128,26 @@ public sealed partial class AgentProcessContractsTests
                 Assert.Equal(new[] { workerPid }, gui.SelectedProcessIds); Assert.NotEqual(0, gui.Hwnd);
                 Assert.Contains(gui.Memory, point => point.Value > 0); Assert.NotEqual("--", gui.WorkingSetText);
             }
-            async Task CompareCapturedPrefix(ResourceHistoryResult gui)
+            async Task CompareCapturedPrefix(GuiResourceCapture gui)
             {
-                var reread = await fixture.Client.SendAsync<ResourceHistoryResult>("resource-history", payload:
-                    new ResourceHistoryQuery(gui.From, gui.LatestRecordAt!.Value, 301, gui.TaskName, gui.TaskIdentity, gui.Source));
+                var recent = gui.Source == ResourceHistorySource.RecentSeconds;
+                var query = new ResourceHistoryQuery(gui.From, gui.LatestRecordAt!.Value, recent ? 601 : 301,
+                    gui.TaskName, gui.TaskIdentity, gui.Source);
+                var reread = recent
+                    ? (await fixture.Client.SendAsync<RecentResourceHistoryResult>("recent-resources-v2", payload: query)).Points
+                    : (await fixture.Client.SendAsync<ResourceHistoryResult>("resource-history", payload: query)).Points;
                 // A live query's To is not a snapshot revision: in-flight newer captures may append later.
                 // Compare the already captured prefix, not the still-open tail. This <90s fixture occupies
                 // one known ~287s durable bucket; changing To to the last capture does not split its data.
                 if (gui.Source == ResourceHistorySource.RecentSeconds)
                 {
                     foreach (var point in gui.Points.Where(point => point.At <= gui.LatestRecordAt.Value))
-                    { Assert.Contains(point, reread.Points); }
+                    { Assert.Contains(point, reread); }
                 }
                 else
                 {
                     var expected = Assert.Single(gui.Points, point => point.SampleCount > 0);
-                    Assert.Equal(expected, Assert.Single(reread.Points, point => point.SampleCount > 0));
+                    Assert.Equal(expected, Assert.Single(reread, point => point.SampleCount > 0));
                 }
             }
         }

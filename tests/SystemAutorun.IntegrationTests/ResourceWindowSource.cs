@@ -91,6 +91,7 @@ internal sealed class ResourceWindowSource(ConfigurationControlPlaneTests.Server
     public Task<AgentMonitoringSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken = default)
     { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(Snapshot()); }
     internal Func<MonitoringHistoryQuery, CancellationToken, Task<MonitoringHistoryResult>>? HistoryReader { get; set; }
+    internal Func<ResourceHistoryQuery, CancellationToken, Task<ResourceHistoryResult>>? ResourceReader { get; set; }
     public Task<MonitoringHistoryResult> ReadHistoryAsync(MonitoringHistoryQuery query, CancellationToken cancellationToken = default) =>
         HistoryReader?.Invoke(query, cancellationToken) ?? _health.ReadHistoryAsync(query, cancellationToken);
     public Task<RecentResourceHistoryResult> ReadRecentResourcesAsync(ResourceHistoryQuery query, CancellationToken cancellationToken = default)
@@ -102,6 +103,7 @@ internal sealed class ResourceWindowSource(ConfigurationControlPlaneTests.Server
     public Task<ResourceHistoryResult> ReadResourceHistoryAsync(ResourceHistoryQuery query, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (ResourceReader is not null) { return ResourceReader(query, cancellationToken); }
         return Task.FromResult(query.Source == ResourceHistorySource.RecentSeconds ? _ring.Query(query, DateTimeOffset.UtcNow)
             : ResourceHistoryProjection.ProjectDurable(_durable, query, DateTimeOffset.UtcNow));
     }

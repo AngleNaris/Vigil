@@ -344,14 +344,14 @@ public sealed class AutoRestartFeatureTests
             var originalTheme = ThemeService.Preference;
             try
             {
-                ThemeService.Set(ThemePreference.Light);
+                ThemeService.Apply(ThemePreference.Light, persist: null);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 main.UpdateLayout();
                 SaveScreenshotIfRequested(main, "automation-dashboard-dopus-light.png");
             }
             finally
             {
-                ThemeService.Set(originalTheme);
+                ThemeService.Apply(originalTheme, persist: null);
             }
         });
 

@@ -5,15 +5,23 @@
     <Grid.RowDefinitions><RowDefinition Height="44" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
     <Grid Margin="20,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-      <TextBlock Text="{Binding DashboardResourceCaption}" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" FontSize="12" TextTrimming="CharacterEllipsis" />
+      <TextBlock x:Name="HostResourceCaptionText" Margin="0,0,12,0" Text="{Binding DashboardResourceCaption}" VerticalAlignment="Center" FontSize="12" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" ToolTip="{Binding HostResourceHelp}">
+        <TextBlock.Style><Style TargetType="TextBlock">
+          <Setter Property="Foreground" Value="{DynamicResource Semantic.Brush.TextHint}" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding HasResourceCoverageWarning}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Semantic.Brush.StatusWarning}" /></DataTrigger>
+          </Style.Triggers>
+        </Style></TextBlock.Style>
+      </TextBlock>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
         <Border Height="32" Style="{StaticResource InteractiveFrameBorderStyle}" BorderThickness="1">
-          <Button x:Name="HostWindowButton" Style="{StaticResource DashboardHeaderChoice}" Click="ResourceMenu_Click" AutomationProperties.Name="主机资源时间段" ToolTip="切换实时（最近5分钟）或最近1天、1周、1月历史">
+          <Button x:Name="HostWindowButton" Style="{StaticResource DashboardHeaderChoice}" Click="ResourceMenu_Click" AutomationProperties.Name="主机资源时间段" ToolTip="切换实时（最近5分钟）或最近1天、1周、15天、1月历史">
             <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding DashboardHealthWindowLabel}" VerticalAlignment="Center" Margin="0,-1,0,1" /><controls:LineIcon Kind="Down" Width="11" Height="11" Margin="6,0,0,0" VerticalAlignment="Center" /></StackPanel>
             <Button.ContextMenu><ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
               <MenuItem Header="实时" IsCheckable="True" IsChecked="{Binding IsRealtimeWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="0" />
               <MenuItem Header="最近1天" IsCheckable="True" IsChecked="{Binding IsOneDayWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="24" />
               <MenuItem Header="最近1周" IsCheckable="True" IsChecked="{Binding IsOneWeekWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="168" />
+              <MenuItem Header="最近15天" IsCheckable="True" IsChecked="{Binding IsFifteenDaysWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="360" />
               <MenuItem Header="最近1月" IsCheckable="True" IsChecked="{Binding IsOneMonthWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="720" />
             </ContextMenu></Button.ContextMenu>
           </Button>

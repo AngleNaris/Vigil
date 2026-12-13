@@ -112,7 +112,7 @@ public sealed class R131VigilPolishAndThemeTests
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             main.UpdateLayout();
 
-            var hostSurface = Assert.IsType<Border>(hostRow.Template.FindName("Row", hostRow));
+            var hostSurface = Assert.IsType<Border>(hostRow.Template.FindName("TabSurface", hostRow));
             Assert.Null(hostRow.FocusVisualStyle);
             Assert.Equal(subtle, Assert.IsType<SolidColorBrush>(hostSurface.BorderBrush).Color);
 
@@ -581,21 +581,25 @@ public sealed class R131VigilPolishAndThemeTests
                     [],
                     false,
                     null));
+                // The initial window is already live. Switch windows to consume the new fault history.
+                model.SelectDashboardWindowCommand.Execute("24");
+                await model.DashboardHistoryTask;
                 model.SelectDashboardWindowCommand.Execute("0");
                 await model.DashboardHistoryTask;
+                await model.ResourceHistoryTask;
                 model.TickDashboard();
                 await Dispatcher.Yield(DispatcherPriority.Render);
                 main.UpdateLayout();
 
                 Assert.Equal(Color.FromRgb(0x3B, 0x82, 0xF6), ((SolidColorBrush)main.FindResource("Semantic.Brush.Accent")).Color);
                 Assert.Equal(Color.FromRgb(0xE1, 0x1D, 0x48), ((SolidColorBrush)main.FindResource("Semantic.Brush.StatusFailed")).Color);
-                Assert.Equal(Color.FromRgb(0xE1, 0x1D, 0x48), ((SolidColorBrush)main.FindResource("Semantic.Brush.StatusCritical")).Color);
+                Assert.Equal(Color.FromRgb(0xF4, 0x3F, 0x5E), ((SolidColorBrush)main.FindResource("Semantic.Brush.StatusCritical")).Color);
 
                 var (cpuPx, cw, ch) = CapturePixels(main.ServiceCpuPlot);
                 Assert.True(CountBluePixels(cpuPx, cw, ch, 0.02, 0.98, 0.15, 0.85) > 20, "Expected blue curve/gradient under cobalt accent.");
 
                 var (healthPx, hw, hh) = CapturePixels(main.ServiceHealthPlot);
-                Assert.True(CountRedPixels(healthPx, hw, hh, 0.85, 0.99, 0.10, 0.45) > 5, "Expected trailing fault cell to stay red under cobalt accent.");
+                Assert.True(CountRedPixels(healthPx, hw, hh, 0.98, 1.0, 0.10, 0.45) > 5, "Expected trailing fault cell to stay red under cobalt accent.");
 
                 main.Width = 1152;
                 main.Height = 648;
@@ -712,7 +716,10 @@ public sealed class R131VigilPolishAndThemeTests
             Assert.Equal("登录自动启动", main.SelfStartupMenuItem.Header);
             Assert.True(main.SelfStartupMenuItem.IsCheckable);
             var submenuMethod = typeof(SystemAutorun.App.MainWindow).GetMethod("WindowsStartupMenu_SubmenuOpened", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            main.SelfStartupProbe = (_, _) => true;
+            main.BootTaskInstalledProbe = () => false;
             submenuMethod.Invoke(main, [main.WindowsStartupMenu, new RoutedEventArgs()]);
+            Assert.True(main.SelfStartupMenuItem.IsChecked);
 
             var shown = 0;
             using var tray = new TrayService(() => shown++, () => { }, () => { }, () => { }, () => { });

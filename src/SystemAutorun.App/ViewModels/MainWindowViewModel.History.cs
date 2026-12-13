@@ -1,4 +1,5 @@
 using SystemAutorun.App.Controls;
+using SystemAutorun.App.Services;
 using SystemAutorun.Core.Models;
 using SystemAutorun.Core.Monitoring;
 
@@ -26,7 +27,15 @@ public partial class MainWindowViewModel
     public string DashboardHistoryHelp => $"最近 {DashboardWindowLabel}，{(DashboardHistoryEnd - DashboardHealthDuration).ToLocalTime():MM-dd HH:mm} 至 {DashboardHistoryEnd.ToLocalTime():MM-dd HH:mm}。{_historyState} 可用率仅依据有效健康记录计算。曲线为时间桶聚合读数，不跨断档连线。";
     public string DashboardHistoryNotice => _historyReadFailed ? "历史读取失败"
         : _monitoringSnapshot?.Persistence is { Available: false } ? "历史持久化不可用"
+        : DashboardHistoryMode && _dashboardHistory is { } history
+            ? HistoryCoverageFormatter.FormatConciseSummary(
+                history.Coverage, history.RetainedFrom, history.LatestRecordAt,
+                history.Truncated, history.Warning, fallbackLabel: "", includeFallbackBounds: true)
         : "";
+    public bool HasHistoryCoverageWarning => _historyReadFailed
+        || _monitoringSnapshot?.Persistence is { Available: false }
+        || (DashboardHistoryMode && _dashboardHistory is { } history
+            && HistoryCoverageFormatter.HasAlert(history.Coverage, history.Truncated, history.Warning));
     public string DashboardAvailabilityText => Percent(_dashboardHistory?.AvailabilityPercent);
     public string DashboardCoverageText => Percent(_dashboardHistory?.CoveragePercent);
     public IReadOnlyList<HealthInterval> DashboardHealthHistory
@@ -156,10 +165,8 @@ public partial class MainWindowViewModel
             { throw new InvalidDataException("历史响应身份、窗口或区间无效。"); }
             _dashboardHistory = result; _historyReadFailed = false;
             _historyEnd = result.To;
-            _historyState = result.LatestRecordAt is null ? "没有历史记录；整个窗口未知。"
-                : $"最近记录 {result.LatestRecordAt.Value.ToLocalTime():MM-dd HH:mm:ss}；斜纹为未知。";
-            if (result.Truncated) { _historyState += " 历史已截断，未返回区间仍为未知。"; }
-            if (!string.IsNullOrWhiteSpace(result.Warning)) { _historyState += $" {result.Warning}"; }
+            _historyState = HistoryCoverageFormatter.FormatHealthState(
+                result.Coverage, result.RetainedFrom, result.LatestRecordAt, result.Truncated, result.Warning);
             if (_monitoringSnapshot?.Persistence is { Available: false } persistence)
             { _historyState += $" 历史持久化不可用：{persistence.Error ?? "unknown"}。"; }
         }
@@ -184,7 +191,7 @@ public partial class MainWindowViewModel
     private void NotifyHistoryChanged()
     {
         using var timing = Services.MotionTiming.Measure("history.publish", this);
-        foreach (var property in new[] { nameof(IsHistoryLoading), nameof(DashboardHistoryEnd), nameof(DashboardHistoryHelp), nameof(DashboardHistoryNotice),
+        foreach (var property in new[] { nameof(IsHistoryLoading), nameof(DashboardHistoryEnd), nameof(DashboardHistoryHelp), nameof(DashboardHistoryNotice), nameof(HasHistoryCoverageWarning),
             nameof(DashboardAvailabilityText), nameof(DashboardCoverageText), nameof(DashboardHealthHistory), nameof(DashboardHealthDataAt),
             nameof(DashboardAvailabilityTrend), nameof(DashboardCoverageTrend), nameof(DashboardCpuTrend), nameof(DashboardMemoryTrend) })
         { OnPropertyChanged(property); }

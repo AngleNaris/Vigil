@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Windows.Automation.Peers;
 using System.Windows.Media;
@@ -495,37 +496,35 @@ public sealed partial class DashboardPlot : FrameworkElement
         }
     }
 
-    private static PlotPoint[] FilterVisible(IReadOnlyList<PlotPoint>? source, DateTimeOffset from, DateTimeOffset to)
+    private static PlotPoint[] FilterVisible(IReadOnlyList<PlotPoint>? source, DateTimeOffset from, DateTimeOffset to,
+        ref double low, ref double high)
     {
         if (source is null || source.Count == 0) { return []; }
-        var list = new List<PlotPoint>(source.Count);
+        // Pulse comparison needs a stable snapshot even if a caller mutates its list later.
+        var first = 0;
+        var end = source.Count;
+        while (first < end && source[first].At < from) { first++; }
+        while (end > first && source[end - 1].At > to) { end--; }
+        if (first == end) { return []; }
+        var visible = new PlotPoint[end - first];
+        var count = 0;
         var ordered = true;
-        var previousAt = DateTimeOffset.MinValue;
-        for (var index = 0; index < source.Count; index++)
+        for (var index = first; index < end; index++)
         {
             var point = source[index];
             if (point.At < from || point.At > to) { continue; }
-            if (point.At < previousAt) { ordered = false; }
-            previousAt = point.At;
-            list.Add(point);
+            if (count > 0 && point.At < visible[count - 1].At) { ordered = false; }
+            visible[count++] = point;
+            if (point.Value is { } value && Valid(value))
+            {
+                low = Math.Min(low, value);
+                high = Math.Max(high, value);
+            }
         }
-        if (list.Count == 0) { return []; }
-        if (!ordered) { list.Sort(static (a, b) => a.At.CompareTo(b.At)); }
-        return list.ToArray();
-    }
-
-    private static double[] CollectValidValues(PlotPoint[] primary, PlotPoint[] secondary)
-    {
-        var values = new List<double>(primary.Length + secondary.Length);
-        for (var index = 0; index < primary.Length; index++)
-        {
-            if (Valid(primary[index].Value)) { values.Add(primary[index].Value!.Value); }
-        }
-        for (var index = 0; index < secondary.Length; index++)
-        {
-            if (Valid(secondary[index].Value)) { values.Add(secondary[index].Value!.Value); }
-        }
-        return values.Count == 0 ? [] : values.ToArray();
+        if (count == 0) { return []; }
+        if (count != visible.Length) { Array.Resize(ref visible, count); }
+        if (!ordered) { Array.Sort(visible, static (a, b) => a.At.CompareTo(b.At)); }
+        return visible;
     }
 
     internal void EnsureTrendDataPrepared()
@@ -558,28 +557,28 @@ public sealed partial class DashboardPlot : FrameworkElement
         if (!_trendDataPrepared || _cachedTrendDataKey != dataKey)
         {
             var windowStart = EndAt - Duration;
-            _visiblePoints = FilterVisible(points, windowStart, EndAt);
-            _visibleSecondary = FilterVisible(secondaryPoints, windowStart, EndAt);
-            var values = CollectValidValues(_visiblePoints, _visibleSecondary);
+            var low = double.PositiveInfinity;
+            var high = double.NegativeInfinity;
+            _visiblePoints = FilterVisible(points, windowStart, EndAt, ref low, ref high);
+            _visibleSecondary = FilterVisible(secondaryPoints, windowStart, EndAt, ref low, ref high);
             _cachedTrendDataBounds = TrendBounds();
-            _cachedTrendHasValues = values.Length > 0;
+            _cachedTrendHasValues = low <= high;
             if (_cachedTrendHasValues)
             {
                 _plot = _cachedTrendDataBounds;
-                var scaleValues = values;
                 if (Threshold is > 0 and var threshold && double.IsFinite(threshold))
                 {
-                    scaleValues = [.. values, threshold];
+                    low = Math.Min(low, threshold);
+                    high = Math.Max(high, threshold);
                 }
-                _renderScale = _scale.Update(scaleValues, Bytes, EndAt, Rate, Count);
+                // Every scale mode depends only on the extrema, before visual decimation.
+                _renderScale = _scale.Update([low, high], Bytes, EndAt, Rate, Count);
             }
             else
             {
                 _plot = IsLoading ? _cachedTrendDataBounds : Rect.Empty;
             }
-            _cachedTrendChrome = null;
             _cachedTrendSeries = null;
-            _cachedEmptyLoadingChrome = null;
             _cachedTrendDataKey = dataKey;
             _trendDataPrepared = true;
         }
@@ -756,32 +755,35 @@ public sealed partial class DashboardPlot : FrameworkElement
     private Point? FindSweepLeadPoint(IReadOnlyList<PlotPoint> points, Services.TrendScale scale, double revealRight)
     {
         var span = Math.Max(1e-9, scale.Maximum - scale.Minimum);
-        Point? previousPoint = null;
-        PlotPoint? previousData = null;
-        Point? rightmostVisible = null;
-        for (var index = 0; index < points.Count; index++)
+        double X(PlotPoint point) => _plot.Left + Position(point.At) / ActualWidth * _plot.Width;
+        double Y(PlotPoint point) => _plot.Bottom - (point.Value!.Value - scale.Minimum) / span * _plot.Height;
+
+        // FilterVisible orders the full-resolution samples. Only a segment straddling the sweep can intersect it.
+        var lo = 0;
+        var hi = points.Count;
+        while (lo < hi)
         {
-            var data = points[index];
-            if (!Valid(data.Value))
-            {
-                previousPoint = null;
-                previousData = null;
-                continue;
-            }
-            var current = new Point(_plot.Left + Position(data.At) / ActualWidth * _plot.Width,
-                _plot.Bottom - (data.Value!.Value - scale.Minimum) / span * _plot.Height);
-            if (previousPoint is { } prevPt && previousData is not null
-                && CanConnect(previousData, data, MaximumRenderGap)
-                && prevPt.X <= revealRight && current.X >= revealRight && current.X > prevPt.X)
-            {
-                var t = (revealRight - prevPt.X) / (current.X - prevPt.X);
-                return new Point(revealRight, prevPt.Y + (current.Y - prevPt.Y) * t);
-            }
-            if (current.X <= revealRight) { rightmostVisible = current; }
-            previousPoint = current;
-            previousData = data;
+            var mid = lo + (hi - lo) / 2;
+            if (X(points[mid]) < revealRight) { lo = mid + 1; }
+            else { hi = mid; }
         }
-        return rightmostVisible is { } pt && revealRight - pt.X <= 6 ? pt : null;
+        if (lo > 0 && lo < points.Count && CanConnect(points[lo - 1], points[lo], MaximumRenderGap))
+        {
+            var left = points[lo - 1];
+            var right = points[lo];
+            var x = X(left);
+            var t = (revealRight - x) / (X(right) - x);
+            return new Point(revealRight, Y(left) + (Y(right) - Y(left)) * t);
+        }
+        while (lo < points.Count && X(points[lo]) <= revealRight) { lo++; }
+        while (lo > 0)
+        {
+            var point = points[--lo];
+            var x = X(point);
+            if (revealRight - x > 6) { break; }
+            if (Valid(point.Value)) { return new Point(x, Y(point)); }
+        }
+        return null;
     }
 
     private void DrawTelemetryGrid(DrawingContext context)
@@ -829,103 +831,83 @@ public sealed partial class DashboardPlot : FrameworkElement
         return new Rect(left, 26, Math.Max(1, ActualWidth - left - right), Math.Max(1, ActualHeight - 55));
     }
 
-    private void DrawSeries(DrawingContext context, IReadOnlyList<PlotPoint> points, Services.TrendScale scale, Pen pen, Brush? areaBrush, out Point? tailPoint)
+    private void DrawSeries(DrawingContext context, PlotPoint[] points, Services.TrendScale scale, Pen pen, Brush? areaBrush, out Point? tailPoint)
     {
         tailPoint = null;
-        var runs = new List<List<Point>>();
-        List<Point>? currentRun = null;
-        PlotPoint? previous = null;
+        if (points.Length == 0) { return; }
         var span = Math.Max(1e-9, scale.Maximum - scale.Minimum);
-        for (var index = 0; index < points.Count; index++)
-        {
-            var point = points[index];
-            if (!Valid(point.Value)) { previous = null; currentRun = null; continue; }
-            var end = new Point(_plot.Left + Position(point.At) / ActualWidth * _plot.Width,
-                _plot.Bottom - (point.Value!.Value - scale.Minimum) / span * _plot.Height);
-            if (previous is not null && currentRun is not null && CanConnect(previous, point, MaximumRenderGap))
-            {
-                currentRun.Add(end);
-            }
-            else
-            {
-                currentRun = [end];
-                runs.Add(currentRun);
-                context.DrawRectangle(pen.Brush, null, new Rect(end.X - 1, end.Y - 1, 2, 2));
-            }
-            previous = point;
-        }
-
-        StreamGeometry? areaGeometry = null;
+        var duration = Duration;
+        var start = EndAt - duration;
+        var seconds = duration.TotalSeconds;
+        var width = ActualWidth;
         var geometry = new StreamGeometry();
-        using (var path = geometry.Open())
+        var areaGeometry = areaBrush is null ? null : new StreamGeometry();
+        // StreamGeometry copies coordinates on write. No pooled memory survives this draw.
+        var scratch = ArrayPool<Point>.Shared.Rent(points.Length);
+        try
         {
-            StreamGeometryContext? areaPath = null;
-            if (areaBrush is not null && runs.Count > 0)
+            using var path = geometry.Open();
+            using var areaPath = areaGeometry?.Open();
+            var index = 0;
+            while (index < points.Length)
             {
-                areaGeometry = new StreamGeometry();
-                areaPath = areaGeometry.Open();
-            }
-            try
-            {
-                for (var r = 0; r < runs.Count; r++)
+                if (!Valid(points[index].Value)) { index++; continue; }
+                var length = 0;
+                do
                 {
-                    var rendered = DecimateRun(runs[r], _plot.Left, _plot.Width, _plot.Height);
-                    path.BeginFigure(rendered[0], false, false);
-                    for (var index = 1; index < rendered.Count; index++)
-                    {
-                        path.LineTo(rendered[index], true, false);
-                    }
-                    if (areaPath is not null && rendered.Count > 1 && rendered[^1].X > rendered[0].X)
-                    {
-                        areaPath.BeginFigure(new Point(rendered[0].X, _plot.Bottom), true, true);
-                        for (var index = 0; index < rendered.Count; index++)
-                        {
-                            areaPath.LineTo(rendered[index], false, false);
-                        }
-                        areaPath.LineTo(new Point(rendered[^1].X, _plot.Bottom), false, false);
-                    }
+                    var point = points[index++];
+                    var position = (point.At - start).TotalSeconds / seconds * width;
+                    scratch[length++] = new Point(_plot.Left + position / width * _plot.Width,
+                        _plot.Bottom - (point.Value!.Value - scale.Minimum) / span * _plot.Height);
+                }
+                while (index < points.Length && CanConnect(points[index - 1], points[index], MaximumRenderGap));
+
+                tailPoint = scratch[length - 1];
+                var first = scratch[0];
+                context.DrawRectangle(pen.Brush, null, new Rect(first.X - 1, first.Y - 1, 2, 2));
+                var rendered = DecimateRun(scratch.AsSpan(0, length), _plot.Left, _plot.Width, _plot.Height);
+                path.BeginFigure(rendered[0], false, false);
+                for (var i = 1; i < rendered.Length; i++) { path.LineTo(rendered[i], true, false); }
+                if (areaPath is not null && rendered.Length > 1 && rendered[^1].X > rendered[0].X)
+                {
+                    areaPath.BeginFigure(new Point(rendered[0].X, _plot.Bottom), true, true);
+                    foreach (var sample in rendered) { areaPath.LineTo(sample, false, false); }
+                    areaPath.LineTo(new Point(rendered[^1].X, _plot.Bottom), false, false);
                 }
             }
-            finally
-            {
-                areaPath?.Close();
-            }
         }
-        if (areaGeometry is not null && areaBrush is not null)
+        finally { ArrayPool<Point>.Shared.Return(scratch); }
+        if (areaGeometry is not null)
         {
             areaGeometry.Freeze();
             context.DrawGeometry(areaBrush, null, areaGeometry);
         }
         geometry.Freeze();
         context.DrawGeometry(null, pen, geometry);
-
-        if (runs.Count > 0)
-        {
-            tailPoint = runs[^1][^1];
-        }
     }
 
-    private static IReadOnlyList<Point> DecimateRun(List<Point> run, double plotLeft, double plotWidth, double plotHeight)
+    private static ReadOnlySpan<Point> DecimateRun(Span<Point> run, double plotLeft, double plotWidth, double plotHeight)
     {
-        if (run.Count <= 6 || plotWidth <= 4 || run.Count <= plotWidth * 0.65)
+        if (run.Length <= 6 || plotWidth <= 4 || run.Length <= plotWidth * 0.65)
         {
             return run;
         }
         const double bucketWidth = 1.35;
-        var reduced = new List<Point>((int)(plotWidth / bucketWidth) + 8);
+        // Each bucket emits at most as many samples as it consumes, in original order.
+        var written = 0;
         var index = 0;
-        while (index < run.Count)
+        while (index < run.Length)
         {
             var bucket = (int)Math.Floor((run[index].X - plotLeft) / bucketWidth);
             var end = index + 1;
-            while (end < run.Count && (int)Math.Floor((run[end].X - plotLeft) / bucketWidth) == bucket)
+            while (end < run.Length && (int)Math.Floor((run[end].X - plotLeft) / bucketWidth) == bucket)
             {
                 end++;
             }
             var count = end - index;
             if (count == 1)
             {
-                reduced.Add(run[index]);
+                run[written++] = run[index];
             }
             else
             {
@@ -941,48 +923,43 @@ public sealed partial class DashboardPlot : FrameworkElement
                     if (pt.Y < run[minIdx].Y) { minIdx = i; }
                     if (pt.Y > run[maxIdx].Y) { maxIdx = i; }
                 }
-                if (index == 0) { reduced.Add(run[0]); }
+                if (index == 0) { run[written++] = run[0]; }
                 var spread = run[maxIdx].Y - run[minIdx].Y;
                 if (spread <= Math.Max(1.5, plotHeight * 0.045))
                 {
-                    if (index > 0 && end < run.Count)
+                    if (index > 0 && end < run.Length)
                     {
-                        reduced.Add(new Point(sumX / count, sumY / count));
+                        run[written++] = new Point(sumX / count, sumY / count);
                     }
                 }
                 else
                 {
                     var firstExtreme = Math.Min(minIdx, maxIdx);
                     var secondExtreme = Math.Max(minIdx, maxIdx);
-                    if (firstExtreme > 0 && firstExtreme < run.Count - 1) { reduced.Add(run[firstExtreme]); }
-                    if (secondExtreme != firstExtreme && secondExtreme > 0 && secondExtreme < run.Count - 1) { reduced.Add(run[secondExtreme]); }
+                    if (firstExtreme > 0 && firstExtreme < run.Length - 1) { run[written++] = run[firstExtreme]; }
+                    if (secondExtreme != firstExtreme && secondExtreme > 0 && secondExtreme < run.Length - 1) { run[written++] = run[secondExtreme]; }
                 }
-                if (end == run.Count) { reduced.Add(run[^1]); }
+                if (end == run.Length) { run[written++] = run[^1]; }
             }
             index = end;
         }
-        if (reduced.Count < 4) { return reduced; }
-        var smoothed = new Point[reduced.Count];
-        smoothed[0] = reduced[0];
-        smoothed[^1] = reduced[^1];
+        var reduced = run[..written];
+        if (written < 4) { return reduced; }
+        var prev = reduced[0];
         var prominenceThreshold = Math.Max(3.0, plotHeight * 0.14);
-        for (var i = 1; i < reduced.Count - 1; i++)
+        for (var i = 1; i < written - 1; i++)
         {
-            var prev = reduced[i - 1];
             var curr = reduced[i];
             var next = reduced[i + 1];
             var isPeak = (curr.Y < prev.Y && curr.Y < next.Y) || (curr.Y > prev.Y && curr.Y > next.Y);
             var prominence = Math.Max(Math.Abs(curr.Y - prev.Y), Math.Abs(curr.Y - next.Y));
-            if (isPeak && prominence >= prominenceThreshold)
+            if (!isPeak || prominence < prominenceThreshold)
             {
-                smoothed[i] = curr;
+                reduced[i] = new Point(curr.X, prev.Y * 0.22 + curr.Y * 0.56 + next.Y * 0.22);
             }
-            else
-            {
-                smoothed[i] = new Point(curr.X, prev.Y * 0.22 + curr.Y * 0.56 + next.Y * 0.22);
-            }
+            prev = curr;
         }
-        return smoothed;
+        return reduced;
     }
 
     internal static bool CanConnect(PlotPoint previous, PlotPoint point, TimeSpan maximumGap) =>

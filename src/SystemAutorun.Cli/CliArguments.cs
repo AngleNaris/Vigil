@@ -165,8 +165,8 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
             { throw new ArgumentException("Choose either --task or --host for monitor resources, not both."); }
             if (result.Option("source") is { } resSource && resSource is not ("recent" or "durable"))
             { throw new ArgumentException("Resource --source must be recent or durable."); }
-            if (result.Option("window") is { } resWindow && resWindow is not ("5m" or "15m" or "1h" or "6h" or "24h" or "7d" or "30d"))
-            { throw new ArgumentException("Resource --window must be 5m, 15m, 1h, 6h, 24h, 7d, or 30d."); }
+            if (result.Option("window") is { } resWindow && resWindow is not ("5m" or "15m" or "1h" or "6h" or "24h" or "7d" or "15d" or "360h" or "30d"))
+            { throw new ArgumentException("Resource --window must be 5m, 15m, 1h, 6h, 24h, 7d, 15d (360h), or 30d."); }
         }
         if (route.Key == "alerts get")
         {
@@ -224,7 +224,7 @@ public sealed record CliArguments(CliRoute Route, string? Name, IReadOnlyDiction
         {
             if (options.ContainsKey(key) && (!history && !resources || options.ContainsKey("file"))) { throw new ArgumentException($"--{key} only applies to named history/resource queries."); }
         }
-        if (history && result.Option("window") is { } window && window is not ("24h" or "7d" or "30d")) { throw new ArgumentException("--window must be 24h, 7d, or 30d."); }
+        if (history && result.Option("window") is { } window && window is not ("24h" or "7d" or "15d" or "360h" or "30d")) { throw new ArgumentException("--window must be 24h, 7d, 15d (360h), or 30d."); }
         CheckNumber("buckets", 1, 1000); CheckNumber("count", 1, 10000); CheckNumber("interval", 1, 3600); CheckNumber("tail", 1, 200);
         if (options.ContainsKey("host") && !resources && route.Key != "alerts get")
         { throw new ArgumentException("--host only applies to monitor resources or alerts get."); }

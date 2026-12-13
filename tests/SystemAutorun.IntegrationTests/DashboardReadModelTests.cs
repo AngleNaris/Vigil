@@ -137,7 +137,7 @@ public sealed class DashboardReadModelTests
     {
         await WithModel(model =>
         {
-            foreach (var hours in new[] { 24, 168, 720 })
+            foreach (var hours in new[] { 24, 168, 360, 720 })
             {
                 model.SelectDashboardWindowCommand.Execute(hours.ToString(CultureInfo.InvariantCulture));
                 Assert.Equal(hours, model.DashboardWindowHours);

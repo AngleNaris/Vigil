@@ -7,7 +7,7 @@ namespace SystemAutorun.App.ViewModels;
 
 public partial class MainWindowViewModel
 {
-    private sealed record ResourceObservation(DateTimeOffset To, DateTimeOffset? RetainedFrom, DateTimeOffset? LatestRecordAt, bool Truncated, string? Warning);
+    private sealed record ResourceObservation(DateTimeOffset To, DateTimeOffset? RetainedFrom, DateTimeOffset? LatestRecordAt, bool Truncated, string? Warning, HistoryCoverage? Coverage = null);
     private ResourceObservation? _resourceHistory;
     private ResourcePlotSeries _resourcePlots = ResourcePlotSeries.Empty;
     private CancellationTokenSource? _resourceCancellation;
@@ -34,10 +34,18 @@ public partial class MainWindowViewModel
             if (ReferenceEquals(current, _resourceHistoryTask)) { return; }
         }
     }
-    public string DashboardHealthWindowLabel => DashboardWindowHours switch { 24 => "最近1天", 168 => "最近1周", 720 => "最近1月", _ => "实时" };
+    public string DashboardHealthWindowLabel => DashboardWindowHours switch { 24 => "最近1天", 168 => "最近1周", 360 => "最近15天", 720 => "最近1月", _ => "实时" };
     public string DashboardResourceCaption => _resourceReadFailed ? "资源轨迹不可用"
-        : DashboardHistoryMode ? DashboardHealthWindowLabel
+        : DashboardHistoryMode
+            ? _resourceHistory is { } observation
+                ? HistoryCoverageFormatter.FormatConciseSummary(
+                    observation.Coverage, observation.RetainedFrom, observation.LatestRecordAt,
+                    observation.Truncated, observation.Warning, DashboardHealthWindowLabel, includeFallbackBounds: true)
+                : DashboardHealthWindowLabel
         : "最近5分钟";
+    public bool HasResourceCoverageWarning => _resourceReadFailed
+        || (DashboardHistoryMode && _resourceHistory is { } observation
+            && HistoryCoverageFormatter.HasAlert(observation.Coverage, observation.Truncated, observation.Warning));
     public string DashboardResourceEmptyText => _resourceViewKey is null ? "此目标无资源轨迹" : _resourceReadFailed ? "资源轨迹不可用" : "此时段无有效采样";
     public string DashboardResourceHelp => $"{_resourceState} Agent独立采集，未选中或GUI关闭不停止。"
         + (DashboardHistoryMode ? "历史仅按有效样本求均值，不表示整桶连续覆盖；未知和身份边界不连线。" : "仅实际捕获点；断采、进程重启及配置边界不连线。")
@@ -166,7 +174,7 @@ public partial class MainWindowViewModel
                 if (!string.Equals(result.AgentInstanceId, expectedInstanceId, StringComparison.Ordinal)
                     || result.SourceIntervalMilliseconds != expectedIntervalMilliseconds)
                 { throw new InvalidDataException("资源响应的后台实例或采样间隔与监测快照不一致。"); }
-                plots = ResourcePlotSeries.From(result);
+                plots = ResourcePlotSeries.From(result, _resourcePlots);
                 observation = new(result.To, result.RetainedFrom, result.LatestRecordAt, result.Truncated, result.Warning);
             }
             else
@@ -175,18 +183,15 @@ public partial class MainWindowViewModel
                 if (!ResourceReplyCurrent(key, generation, cancellation)) { return; }
                 ResourceHistoryResponseValidator.Validate(result, query);
                 plots = ResourcePlotSeries.From(result);
-                observation = new(result.To, result.RetainedFrom, result.LatestRecordAt, result.Truncated, result.Warning);
+                observation = new(result.To, result.RetainedFrom, result.LatestRecordAt, result.Truncated, result.Warning, result.Coverage);
             }
             // Stable lists keep unchanged samples from replaying geometry/feedback on every poll.
             _resourcePlots = new(Keep(_resourcePlots.Cpu, plots.Cpu), Keep(_resourcePlots.Memory, plots.Memory),
                 Keep(_resourcePlots.DiskRead, plots.DiskRead), Keep(_resourcePlots.DiskWrite, plots.DiskWrite),
                 Keep(_resourcePlots.Receive, plots.Receive), Keep(_resourcePlots.Send, plots.Send));
             _resourceHistory = observation; _resourceReadFailed = false;
-            _resourceState = observation.RetainedFrom is { } first
-                ? $"实际最早记录 {first.ToLocalTime():MM-dd HH:mm:ss}，最近有效记录 {observation.LatestRecordAt?.ToLocalTime():MM-dd HH:mm:ss}。"
-                : "此来源尚无有效记录；不补造缺失数据。";
-            if (observation.Truncated) { _resourceState += " 记录受限或截断。"; }
-            if (observation.Warning is { Length: > 0 } warning) { _resourceState += " " + warning; }
+            _resourceState = HistoryCoverageFormatter.FormatResourceState(
+                observation.Coverage, observation.RetainedFrom, observation.LatestRecordAt, observation.Truncated, observation.Warning);
             if (query.Source == ResourceHistorySource.RecentSeconds)
             {
                 if (query.TaskIdentity is { Length: > 0 } taskId)
@@ -261,7 +266,7 @@ public partial class MainWindowViewModel
             nameof(DashboardResourceDiskRead), nameof(DashboardResourceDiskWrite), nameof(DashboardResourceReceive), nameof(DashboardResourceSend),
             nameof(DashboardResourceEnd),
             nameof(DashboardResourceDuration), nameof(DashboardResourceMemoryBytes), nameof(DashboardResourceScaleKey), nameof(DashboardResourceDataAt), nameof(DashboardDataPulseContext),
-            nameof(DashboardHealthWindowLabel), nameof(DashboardResourceCaption), nameof(DashboardResourceEmptyText),
+            nameof(DashboardHealthWindowLabel), nameof(DashboardResourceCaption), nameof(HasResourceCoverageWarning), nameof(DashboardResourceEmptyText),
             nameof(DashboardResourceHelp), nameof(DashboardResourceCpuText),
             nameof(DashboardDiskReadText), nameof(DashboardDiskWriteText), nameof(DashboardReceiveText), nameof(DashboardSendText),
             nameof(HostResourceCpu), nameof(HostResourceMemory),

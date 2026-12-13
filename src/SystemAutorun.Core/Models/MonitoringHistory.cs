@@ -53,6 +53,19 @@ public sealed record MonitoringHistoryQuery(
 
 public sealed record HealthHistoryInterval(DateTimeOffset From, DateTimeOffset To, ObservationHealth Health);
 
+// Additive IPC contract. Times refer to actual target records, never bucket centers.
+// Cold boundary hours can only supply their enclosing recorded bounds; BoundsAreExact
+// is then false. Do not present those outer bounds as exact in-window capture times.
+public sealed record HistoryCoverage(
+    DateTimeOffset? FirstRecordAt,
+    DateTimeOffset? LastRecordAt,
+    bool HasGaps,
+    bool RetentionTruncated,
+    bool IsSummarized,
+    int ResolutionSeconds,
+    string? Note = null,
+    bool BoundsAreExact = true);
+
 public sealed record MonitoringHistoryBucket(
     DateTimeOffset From,
     DateTimeOffset To,
@@ -81,4 +94,5 @@ public sealed record MonitoringHistoryResult(
     IReadOnlyList<HealthHistoryInterval> Intervals,
     IReadOnlyList<MonitoringHistoryBucket> Buckets,
     bool Truncated,
-    string? Warning);
+    string? Warning,
+    HistoryCoverage? Coverage = null);

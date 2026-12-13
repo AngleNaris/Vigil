@@ -52,7 +52,7 @@ internal static class ThemeService
             new("#0C667E", "#0C667E", "#095266", "#0C667E", "#FFFFFF", "#38BDF8")),
         new("emerald", "翡翠绿", "#10B981",
             new("#10B981", "#046C4E", "#055A42", "#34D399", "#E6E6EC", "#2D7A5E"),
-            new("#047857", "#047857", "#064E3B", "#047857", "#FFFFFF", "#34D399")),
+            new("#047857", "#047857", "#064E3B", "#046C4E", "#FFFFFF", "#34D399")),
         new("violet", "暗夜紫", "#8B5CF6",
             new("#8B5CF6", "#6D28D9", "#5B21B6", "#A78BFA", "#E6E6EC", "#6E4894"),
             new("#6D28D9", "#6D28D9", "#4C1D95", "#6D28D9", "#FFFFFF", "#A78BFA")),
@@ -207,7 +207,8 @@ internal static class ThemeService
         var trimmed = raw.Trim();
         var preset = AccentPresets.FirstOrDefault(item => string.Equals(item.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         if (preset is not null) { return preset.Id; }
-        return TryNormalizeHex(trimmed, out var normalized) ? normalized : DefaultAccentId;
+        if (!TryNormalizeHex(trimmed, out var normalized)) { return DefaultAccentId; }
+        return AccentPresets.FirstOrDefault(item => item.SwatchHex == normalized)?.Id ?? normalized;
     }
 
     internal static bool TryNormalizeHex(string? raw, out string normalized)

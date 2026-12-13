@@ -235,6 +235,102 @@ public sealed class AgentMonitorConcurrentTests
         }
     }
 
+    [Fact]
+    public async Task ExpiredHealthHandoverWslProcessDropDoesNotTriggerSpuriousExtraHealthWrites()
+    {
+        var source = new WslHandoverSource();
+        MonitoringHistoryStore? history = null;
+        await using var fixture = new ConfigurationControlPlaneTests.ServerFixture(monitorFactory: (workspace, instance) =>
+        {
+            history = new MonitoringHistoryStore(workspace.Paths);
+            return new AgentMonitor(workspace, source, instance, history,
+                interval: TimeSpan.FromMilliseconds(50),
+                healthInterval: TimeSpan.FromMilliseconds(400),
+                cycleTimeout: TimeSpan.FromSeconds(4));
+        });
+        await File.WriteAllTextAsync(fixture.Paths.ConfigPath,
+            "version: 1\nsettings:\n  default_startup_delay: 0\ntasks:\n  - name: wsl-ubuntu\n    type: windows\n    exec: wsl.exe\n    expected_running: true\n    health:\n      type: wsl_running\n      distro: Ubuntu-24.04\n");
+        using var stop = new CancellationTokenSource();
+        var run = Task.Run(() => fixture.Monitor!.RunAsync(stop.Token));
+        try
+        {
+            await source.ExpiredDropSeen.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            await Task.Delay(950);
+            // Over ~1.3s with a 400ms healthInterval, normal scheduled cadence is 3-4 cycles.
+            // Without the fix, every handover triggers 2 extra cycles (8-12+ calls).
+            Assert.InRange(source.HealthCalls, 2, 5);
+            Assert.True(source.ExpiredDrops >= 1);
+
+            // A real observed process exit (HealthObserved=true, ProcessCount 1->0) must still schedule immediately.
+            var beforeExit = source.HealthCalls;
+            source.RealProcessAlive = false;
+            var deadline = DateTimeOffset.UtcNow.AddMilliseconds(320);
+            while (source.HealthCalls == beforeExit && DateTimeOffset.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+            }
+            Assert.True(source.HealthCalls > beforeExit, "A real observed process exit must still trigger an immediate health check.");
+        }
+        finally
+        {
+            stop.Cancel();
+            await run.WaitAsync(TimeSpan.FromSeconds(8));
+            history?.Dispose();
+        }
+    }
+
+    private sealed class WslHandoverSource : IAgentMonitoringSource
+    {
+        private int _healthCalls;
+        private int _expiredDrops;
+        public volatile bool RealProcessAlive = true;
+        public int HealthCalls => Volatile.Read(ref _healthCalls);
+        public int ExpiredDrops => Volatile.Read(ref _expiredDrops);
+        public TaskCompletionSource ExpiredDropSeen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<IReadOnlyList<TaskSnapshot>> ObserveTasksAsync(AutorunConfiguration configuration, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _healthCalls);
+            // Simulate realistic probe duration (~120ms) so 50ms resource ticks cross the health-expiry handover boundary.
+            await Task.Delay(120, cancellationToken);
+            return configuration.Tasks.Select(t =>
+                TaskSnapshot.From(t, RealProcessAlive ? HealthResult.Ok("wsl-running", "running") : HealthResult.Fail("wsl-stopped", "stopped"))).ToArray();
+        }
+
+        public Task<IReadOnlyList<ManagedProcessSnapshot>> ObserveProcessesAsync(AutorunConfiguration configuration,
+            IReadOnlyList<TaskSnapshot> observations, CancellationToken cancellationToken)
+        {
+            var byName = observations.ToDictionary(item => item.Name, StringComparer.OrdinalIgnoreCase);
+            IReadOnlyList<ManagedProcessSnapshot> rows = configuration.Tasks.Select(t =>
+            {
+                var hasHealth = byName.TryGetValue(t.Name, out var obs) && obs.HealthObserved;
+                var alive = hasHealth && RealProcessAlive;
+                if (!hasHealth && Interlocked.Increment(ref _expiredDrops) >= 1)
+                {
+                    ExpiredDropSeen.TrySetResult();
+                }
+                return new ManagedProcessSnapshot(
+                    t.Name,
+                    "wsl",
+                    t.Type.ToKey(),
+                    true,
+                    true,
+                    alive,
+                    !hasHealth ? "UNKNOWN" : alive ? "OK" : "FAIL",
+                    !hasHealth ? "health-source-unavailable" : "wsl-running",
+                    "test",
+                    DateTimeOffset.UtcNow,
+                    alive ? [new(4321, "wsl.exe", null, DateTimeOffset.UtcNow.AddMinutes(-10), 2.0, 1024, 1024, 1, true)] : [],
+                    HealthObserved: hasHealth,
+                    TaskIdentity: MonitoringTaskIdentity.For(t));
+            }).ToArray();
+            return Task.FromResult(rows);
+        }
+
+        public Task<HostStatusSnapshot> ObserveHostAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new HostStatusSnapshot("fixture", "win", DateTimeOffset.UtcNow, TimeSpan.FromHours(1), 5, 1024, 512, [], []));
+    }
+
     private sealed class DualClock : TimeProvider
     {
         public DateTimeOffset Start { get; } = DateTimeOffset.UtcNow;

@@ -7,7 +7,7 @@ using SystemAutorun.Core.Monitoring;
 
 namespace SystemAutorun.Core.Tests;
 
-public sealed class MonitoringHistoryStoreTests
+public sealed partial class MonitoringHistoryStoreTests
 {
     private static readonly DateTimeOffset Start = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly string Identity = new('a', 64);
@@ -339,6 +339,233 @@ public sealed class MonitoringHistoryStoreTests
             Assert.Equal(Path.GetFullPath(fixture.Root), Path.GetDirectoryName(Path.GetFullPath(link)));
             if (Directory.Exists(link)) { Directory.Delete(link); }
         }
+    }
+
+    [Fact]
+    public async Task SealedLargeSegmentsCompressToGzipAndServeAccurateMultiDayRollupQueries()
+    {
+        using var fixture = new Fixture();
+        var id = Guid.NewGuid().ToString("N");
+        var rootId = AgentProtocol.ForRoot(fixture.Root).RootId;
+        var remoteIdentity = new string('d', 64);
+        var extraTasks = Enumerable.Range(1, 10)
+            .Select(i => new TaskHistorySample($"extra-service-{i}", new string((char)('a' + (i % 6)), 64),
+                ObservationHealth.Healthy, 12.5, 200_000_000, 68_000_000_000,
+                ResourceIdentity: new string('f', 64),
+                DiskReadBytesPerSecond: 1024, DiskWriteBytesPerSecond: 2048,
+                NetworkReceiveBytesPerSecond: 4096, NetworkSendBytesPerSecond: 512))
+            .ToArray();
+
+        // Populate 4 sealed hours spread across 72 hours (hour 0, 24, 48, 72) with >64 KiB per hour.
+        var hours = new[] { 0, 24, 48, 72 };
+        fixture.Clock.Now = Start.AddHours(73);
+        using var store = fixture.Open();
+        foreach (var hourOffset in hours)
+        {
+            var hourBase = Start.AddHours(hourOffset);
+            var stepCount = hourOffset == 72 ? 2 : 30; // ~90 KiB per sealed hour; active hour 72 stays unsealed.
+            for (var step = 0; step < stepCount; step++)
+            {
+                var at = hourBase.AddSeconds(step * 10);
+                var health = hourOffset == 24 && step is >= 10 and < 15 ? ObservationHealth.Fault : ObservationHealth.Healthy;
+                var primary = new TaskHistorySample("task", Identity, health, 20 + hourOffset * 0.25, 1000, 10000,
+                    ResourceIdentity: new string('e', 64),
+                    DiskReadBytesPerSecond: 100, DiskWriteBytesPerSecond: 200,
+                    NetworkReceiveBytesPerSecond: 300, NetworkSendBytesPerSecond: 400);
+                var allTasks = new TaskHistorySample[extraTasks.Length + 1];
+                allTasks[0] = primary;
+                extraTasks.CopyTo(allTasks, 1);
+                var host = new HostHistorySample(30 + hourOffset * 0.1, 4000, 10000, 500, 600, 700, 800);
+                var remote = new RemoteHostHistorySample("vps-1", remoteIdentity, 1,
+                    new HostHistorySample(15 + hourOffset * 0.1, 2000, 8000, 10, 20, 30, 40));
+                await store.AppendAsync(new MonitoringHistoryFrame(1, rootId, id, at, allTasks, Host: host, RemoteHosts: [remote]));
+            }
+        }
+        // Trigger a few extra appends in hour 72 so any remaining sealed-hour maintenance finishes.
+        for (var extra = 2; extra < 6; extra++)
+        {
+            await store.AppendAsync(new MonitoringHistoryFrame(1, rootId, id, Start.AddHours(72).AddSeconds(extra * 10),
+                [new TaskHistorySample("task", Identity, ObservationHealth.Healthy, 20, 1000, 10000, ResourceIdentity: new string('e', 64))],
+                Host: new HostHistorySample(30, 4000, 10000, 500, 600, 700, 800),
+                RemoteHosts: [new RemoteHostHistorySample("vps-1", remoteIdentity, 1, new HostHistorySample(15, 2000, 8000, 10, 20, 30, 40))]));
+        }
+
+        var gzFiles = Directory.GetFiles(store.DirectoryPath, "history-v1-*.jsonl.gz");
+        var rollupFiles = Directory.GetFiles(store.DirectoryPath, "rollup-v1-*.json.gz");
+        Assert.Equal(3, gzFiles.Length);
+        Assert.Equal(3, rollupFiles.Length);
+        Assert.All(gzFiles, path => Assert.True(new FileInfo(path).Length < 16 * 1024, "GZip compression should shrink repetitive JSONL dramatically."));
+
+        var from = Start;
+        var to = Start.AddHours(73);
+        var healthQuery = new MonitoringHistoryQuery("task", Identity, from, to, 120);
+        var healthResult = await store.QueryAsync(healthQuery, id);
+        Assert.False(healthResult.Truncated, healthResult.Warning);
+        Assert.Equal(50, healthResult.FaultSeconds, 1);
+        Assert.True(healthResult.HealthySeconds > 800);
+        Assert.NotNull(healthResult.AvailabilityPercent);
+
+        var hostQuery = new ResourceHistoryQuery(from, to, 301, Source: ResourceHistorySource.Durable);
+        var hostResult = await store.QueryResourcesAsync(hostQuery, id);
+        ResourceHistoryResponseValidator.Validate(hostResult, hostQuery);
+        Assert.False(hostResult.Truncated, hostResult.Warning);
+        Assert.True(hostResult.Points.Count(p => p.SampleCount > 0) >= 4);
+
+        var taskQuery = new ResourceHistoryQuery(from, to, 301, "task", Identity, ResourceHistorySource.Durable);
+        var taskResult = await store.QueryResourcesAsync(taskQuery, id);
+        ResourceHistoryResponseValidator.Validate(taskResult, taskQuery);
+        Assert.False(taskResult.Truncated, taskResult.Warning);
+        Assert.Contains(taskResult.Points, p => p.DiskReadBytesPerSecond is > 0 && p.NetworkSendBytesPerSecond is > 0);
+
+        var remoteQuery = new ResourceHistoryQuery(from, to, 301, Source: ResourceHistorySource.Durable, RemoteHostId: "vps-1");
+        var remoteResult = await store.QueryResourcesAsync(remoteQuery, id, CancellationToken.None, remoteIdentity);
+        ResourceHistoryResponseValidator.Validate(remoteResult, remoteQuery);
+        Assert.False(remoteResult.Truncated, remoteResult.Warning);
+        Assert.True(remoteResult.Points.Count(p => p.SampleCount > 0) >= 4);
+    }
+
+    [Fact]
+    public async Task ClockRollbackRemovesOverlappingRollupsAndCorruptGzipIsSafelyTruncated()
+    {
+        using var fixture = new Fixture();
+        var id = Guid.NewGuid().ToString("N");
+        var rootId = AgentProtocol.ForRoot(fixture.Root).RootId;
+        var padTasks = Enumerable.Range(1, 10)
+            .Select(i => new TaskHistorySample($"pad-{i}", new string((char)('a' + (i % 6)), 64), ObservationHealth.Healthy, 5, 100, 1000))
+            .ToArray();
+
+        fixture.Clock.Now = Start.AddHours(72);
+        using var store = fixture.Open();
+        for (var step = 0; step < 35; step++)
+        {
+            var tasks = new TaskHistorySample[padTasks.Length + 1];
+            tasks[0] = new TaskHistorySample("task", Identity, ObservationHealth.Healthy, 10, 100, 1000);
+            padTasks.CopyTo(tasks, 1);
+            await store.AppendAsync(new MonitoringHistoryFrame(1, rootId, id, Start.AddHours(10).AddSeconds(step * 10), tasks, Host: new HostHistorySample(10, 100, 1000)));
+        }
+        // Roll over to hour 70 so hour 10 compresses and gets a rollup.
+        await store.AppendAsync(new MonitoringHistoryFrame(1, rootId, id, Start.AddHours(70),
+            [new TaskHistorySample("task", Identity, ObservationHealth.Healthy, 10, 100, 1000)], Host: new HostHistorySample(10, 100, 1000)));
+        var rollupPath = Assert.Single(Directory.GetFiles(store.DirectoryPath, "rollup-v1-*.json.gz"));
+        var gzPath = Assert.Single(Directory.GetFiles(store.DirectoryPath, "history-v1-*.jsonl.gz"));
+
+        // Corrupt the compressed archive -> direct raw read must report Truncated without throwing.
+        await File.WriteAllBytesAsync(gzPath, [0x1f, 0x8b, 0x08, 0x00, 0xff, 0xff]);
+        var corruptRead = await store.QueryAsync(new MonitoringHistoryQuery("task", Identity, Start.AddHours(10), Start.AddHours(11), 6), id);
+        Assert.True(corruptRead.Truncated);
+
+        // Clock rollback overlapping hour 10 must remove hour 10's rollup.
+        fixture.Clock.Now = Start.AddHours(10).AddSeconds(5);
+        await store.AppendAsync(new MonitoringHistoryFrame(1, rootId, id, Start.AddHours(10).AddSeconds(5),
+            [new TaskHistorySample("task", Identity, ObservationHealth.Unknown)]));
+        Assert.False(File.Exists(rollupPath));
+    }
+
+    [Fact]
+    public async Task ThirtyDayRollupArchiveStaysCompactAndQueriesFastAcrossHealthAndResources()
+    {
+        using var fixture = new Fixture();
+        var id = Guid.NewGuid().ToString("N");
+        var rootId = AgentProtocol.ForRoot(fixture.Root).RootId;
+        var remoteIdentity = new string('d', 64);
+        var end = Start.AddDays(30);
+        fixture.Clock.Now = end;
+
+        var taskTemplates = Enumerable.Range(0, 13)
+            .Select(i => new TaskHistorySample(
+                i == 0 ? "task" : $"svc-{i}",
+                i == 0 ? Identity : new string((char)('a' + (i % 6)), 63) + (char)('0' + (i % 10)),
+                ObservationHealth.Healthy,
+                5.0 + i,
+                100_000_000L + i * 1_000_000L,
+                68_000_000_000L,
+                ResourceIdentity: new string('f', 64),
+                DiskReadBytesPerSecond: 100 + i,
+                DiskWriteBytesPerSecond: 200 + i,
+                NetworkReceiveBytesPerSecond: 300 + i,
+                NetworkSendBytesPerSecond: 400 + i))
+            .ToArray();
+
+        using var store = fixture.Open();
+        // Materialize 719 sealed hourly rollups representing continuous 10s monitoring (360 samples/hour = 258,840 samples across 30 days).
+        var templateFrames = new MonitoringHistoryFrame[360];
+        for (var step = 0; step < 360; step++)
+        {
+            var at = Start.AddSeconds(step * 10);
+            templateFrames[step] = new MonitoringHistoryFrame(
+                1, rootId, id, at, taskTemplates,
+                EpochSequence: 1,
+                Host: new HostHistorySample(25.0 + (step % 10), 16_000_000_000L, 68_000_000_000L, 1000, 2000, 3000, 4000),
+                RemoteHosts:
+                [
+                    new RemoteHostHistorySample("vps-1", remoteIdentity, 1, new HostHistorySample(12.0, 2_000_000_000L, 4_000_000_000L, 10, 20, 30, 40)),
+                    new RemoteHostHistorySample("vps-2", new string('b', 64), 1, new HostHistorySample(18.0, 4_000_000_000L, 24_000_000_000L, 50, 60, 70, 80)),
+                ]);
+        }
+        var baseRollup = MonitoringHistoryRollup.Build(rootId, Start, [], true, templateFrames);
+        for (var hour = 0; hour < 719; hour++)
+        {
+            var offset = TimeSpan.FromHours(hour);
+            var hourStart = Start.Add(offset);
+            var shifted = baseRollup with
+            {
+                HourUtc = hourStart,
+                FirstFrameAt = baseRollup.FirstFrameAt!.Value.Add(offset),
+                LastFrameAt = baseRollup.LastFrameAt!.Value.Add(offset),
+                HostSlots = baseRollup.HostSlots.Select(s => s with { FirstAt = s.FirstAt.Add(offset), LastAt = s.LastAt.Add(offset) }).ToArray(),
+                RemoteHosts = baseRollup.RemoteHosts.Select(r => r with
+                {
+                    Slots = r.Slots.Select(s => s with { FirstAt = s.FirstAt.Add(offset), LastAt = s.LastAt.Add(offset) }).ToArray(),
+                }).ToArray(),
+                Tasks = baseRollup.Tasks.Select(t => t with
+                {
+                    FirstObservedAt = t.FirstObservedAt?.Add(offset),
+                    LastObservedAt = t.LastObservedAt?.Add(offset),
+                    Intervals = t.Intervals.Select(iv => iv with { From = iv.From.Add(offset), To = iv.To.Add(offset) }).ToArray(),
+                    Tail = t.Tail is { } tail ? tail with { At = tail.At.Add(offset), ValidUntil = tail.ValidUntil?.Add(offset) } : null,
+                    ResourceSlots = t.ResourceSlots.Select(s => s with { FirstAt = s.FirstAt.Add(offset), LastAt = s.LastAt.Add(offset) }).ToArray(),
+                }).ToArray(),
+            };
+            var target = Path.Combine(store.DirectoryPath, $"rollup-v1-{hourStart:yyyyMMddHH}.json.gz");
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(shifted, AgentProtocol.JsonOptions);
+            await using var fs = File.Create(target);
+            await using var gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionLevel.Fastest);
+            await gz.WriteAsync(bytes);
+        }
+
+        for (var step = 0; step < 6; step++)
+        {
+            await store.AppendAsync(new MonitoringHistoryFrame(1, rootId, id, Start.AddHours(719).AddSeconds(step * 10), taskTemplates,
+                Host: new HostHistorySample(30.0, 16_000_000_000L, 68_000_000_000L, 1000, 2000, 3000, 4000),
+                RemoteHosts: [new RemoteHostHistorySample("vps-1", remoteIdentity, 1, new HostHistorySample(12.0, 2_000_000_000L, 4_000_000_000L, 10, 20, 30, 40))]));
+        }
+
+        var totalRollupBytes = Directory.GetFiles(store.DirectoryPath, "rollup-v1-*.json.gz").Sum(f => new FileInfo(f).Length);
+        Assert.True(totalRollupBytes < 8L * 1024 * 1024, $"Expected 30-day rollups under 8 MiB, got {totalRollupBytes / (1024 * 1024.0):0.00} MiB.");
+
+        var sw = Stopwatch.StartNew();
+        var health30d = await store.QueryAsync(new MonitoringHistoryQuery("task", Identity, Start, end, 120), id);
+        var hostQuery30d = new ResourceHistoryQuery(Start, end, 301, Source: ResourceHistorySource.Durable);
+        var host30d = await store.QueryResourcesAsync(hostQuery30d, id);
+        var remoteQuery30d = new ResourceHistoryQuery(Start, end, 301, Source: ResourceHistorySource.Durable, RemoteHostId: "vps-1");
+        var remote30d = await store.QueryResourcesAsync(remoteQuery30d, id, CancellationToken.None, remoteIdentity);
+        sw.Stop();
+
+        Assert.False(health30d.Truncated, health30d.Warning);
+        Assert.False(host30d.Truncated, host30d.Warning);
+        Assert.False(remote30d.Truncated, remote30d.Warning);
+        ResourceHistoryResponseValidator.Validate(host30d, hostQuery30d);
+        ResourceHistoryResponseValidator.Validate(remote30d, remoteQuery30d);
+        Assert.Equal(301, host30d.Points.Count);
+        Assert.True(host30d.Points.Count(p => p.SampleCount > 0) >= 295, $"Expected nearly full 30d bucket coverage, got {host30d.Points.Count(p => p.SampleCount > 0)}/301.");
+        Assert.True(remote30d.Points.Count(p => p.SampleCount > 0) >= 295);
+        Assert.True(sw.ElapsedMilliseconds < 4000, $"Expected 3 cold 30-day queries under 4000ms total, got {sw.ElapsedMilliseconds}ms.");
+
+        var warmSw = Stopwatch.StartNew();
+        var warmHost30d = await store.QueryResourcesAsync(hostQuery30d, id);
+        warmSw.Stop();
+        Assert.False(warmHost30d.Truncated);
+        Assert.True(warmSw.ElapsedMilliseconds < 1000, $"Expected warm 30-day query under 1000ms, got {warmSw.ElapsedMilliseconds}ms.");
     }
 
     private static MonitoringHistoryQuery Query(int seconds) => new("task", Identity, Start, Start.AddSeconds(seconds), 6);

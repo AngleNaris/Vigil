@@ -237,7 +237,7 @@ public sealed partial class CliApplication
                     ?? throw new JsonException("Invalid configuration response.");
                 var task = workspace.Configuration.GetTask(parsed.Name!);
                 var to = DateTimeOffset.UtcNow;
-                var days = parsed.Option("window") switch { "7d" => 7, "30d" => 30, _ => 1 };
+                var days = parsed.Option("window") switch { "7d" => 7, "15d" or "360h" => 15, "30d" => 30, _ => 1 };
                 payload = new MonitoringHistoryQuery(task.Name, MonitoringTaskIdentity.For(task), to.AddDays(-days), to,
                     int.Parse(parsed.Option("buckets") ?? "120", System.Globalization.CultureInfo.InvariantCulture));
             }
@@ -275,6 +275,7 @@ public sealed partial class CliApplication
                     "6h" => TimeSpan.FromHours(6),
                     "24h" => TimeSpan.FromHours(24),
                     "7d" => TimeSpan.FromDays(7),
+                    "15d" or "360h" => TimeSpan.FromDays(15),
                     "30d" => TimeSpan.FromDays(30),
                     _ => TimeSpan.FromMinutes(5),
                 };
@@ -772,9 +773,9 @@ public sealed partial class CliApplication
             Selects existing task rows and matching target identities in each returned sample, not current disk config.
             Agent/host/group availability/error/timestamps stay global and unchanged; empty is not health or existence proof.
             Unavailable cache remains diagnostic, not not_found; no new samples, daemon start, UAC or workload actions.
-          monitor history NAME [--window 24h|7d|30d] [--buckets 1..1000] | monitor history --file QUERY_JSON
+          monitor history NAME [--window 24h|7d|15d|360h|30d] [--buckets 1..1000] | monitor history --file QUERY_JSON
           monitor processes
-          monitor resources [--task NAME | --host ID] [--source recent|durable] [--window 5m|15m|1h|6h|24h|7d|30d] [--buckets 1..1000] [--recent-v2]
+          monitor resources [--task NAME | --host ID] [--source recent|durable] [--window 5m|15m|1h|6h|24h|7d|15d|360h|30d] [--buckets 1..1000] [--recent-v2]
           monitor resources --file QUERY_JSON [--recent-v2]
           logs sources | path
           logs exceptions [--level warning|error|critical] [--search TEXT]
@@ -786,12 +787,17 @@ public sealed partial class CliApplication
           startup list [--scope all|user|machine] [--type all|registry|shortcut]
                        [--state all|active|disabled|managed] [--search TEXT] [--limit 1..200]
           startup inspect ENTRY_ID --file JSON --expected-revision SHA256 [--native]
+            Default: schema 1 metadata review. --native selects schema 2 read-only observations
+            of the archive and original slots for a disabled shortcut. Both missing still grants
+            no authority to rebuild. Unknown slots retain data with exit 1 (permission: 4).
           startup adopt ENTRY_ID --file JSON --expected-revision SHA256 --yes
           startup disable (ENTRY_ID | --file JSON) --yes
           startup restore BACKUP_ID --yes
           startup rebuild BACKUP_ID --file JSON --yes | startup rebuild-preview --file PATH|- [--json]
           startup operation inspect UUIDv7 [--json]
           startup self status | enable --yes | disable --yes | prepare enable|disable | set --file JSON --yes
+            Self set reserves an operation ID and prints it to stderr BEFORE exchange, even with --json.
+            If the outcome is uncertain, check operation show ID and never substitute a new ID.
           startup boot status | install --yes | uninstall --yes | start --yes
           recovery state | resume NAME --expected-revision SHA256 --yes
           autorestart status | list | show RULE_ID | presets | run RULE_ID --yes

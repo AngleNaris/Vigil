@@ -85,7 +85,7 @@ public sealed class DashboardPlotInteractionTests
             if (SystemParameters.ClientAreaAnimation)
             {
                 Assert.True(plot.HoverAnimationActive);
-                await Task.Delay(55);
+                await PresenceMotionTests.Until(() => plot.HoverLineLength >= .5);
                 var growing = plot.HoverLineLength;
                 Assert.InRange(growing, .01, .99);
                 plot.UpdateHover(new Point(plot.PlotBounds.Left + plot.PlotBounds.Width / 2 + 1, 50));
@@ -93,7 +93,8 @@ public sealed class DashboardPlotInteractionTests
                 plot.ExitHover(); Assert.Null(plot.CurrentHoverText); Assert.Empty(plot.HoverLabels.Children);
                 Assert.True(plot.HoverAnimationActive); Assert.NotEmpty(plot.HoverLine.Children);
                 var exitStart = plot.HoverLineLength;
-                await Task.Delay(25); var shrinking = plot.HoverLineLength; Assert.True(shrinking < exitStart);
+                await PresenceMotionTests.Until(() => plot.HoverLineLength < exitStart);
+                Assert.True(plot.HoverLineLength > 0, "Reverse the guide before the exit animation finishes.");
                 plot.UpdateHover(new Point(plot.PlotBounds.Left + plot.PlotBounds.Width / 2, 50));
                 Assert.True(plot.HoverAnimationActive); await PresenceMotionTests.Until(() => !plot.HoverAnimationActive);
                 Assert.InRange(plot.HoverLineLength, .999, 1); Assert.False(plot.HoverAnimationActive);

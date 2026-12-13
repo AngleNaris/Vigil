@@ -206,6 +206,15 @@ public sealed class CliFullParityTests
         Assert.Equal("nas-1", hostQuery.RemoteHostId);
         Assert.Equal(ResourceHistorySource.Durable, hostQuery.Source);
 
+        foreach (var window in new[] { "15d", "360h" })
+        {
+            Assert.Equal(0, (await RunAsync(cli, ["--root", root.Path, "monitor", "resources", "--source", "durable", "--window", window, "--json"])).ExitCode);
+            Assert.Equal("resource-history", captured.Last().Command);
+            var longQuery = Assert.IsType<ResourceHistoryQuery>(captured.Last().Payload);
+            Assert.Equal(ResourceHistorySource.Durable, longQuery.Source);
+            Assert.Equal(TimeSpan.FromDays(15), longQuery.To - longQuery.From);
+        }
+
         // mutually exclusive --task and --host rejected
         Assert.Equal(2, (await RunAsync(cli, ["--root", root.Path, "monitor", "resources", "--task", "svc", "--host", "nas-1", "--json"])).ExitCode);
     }

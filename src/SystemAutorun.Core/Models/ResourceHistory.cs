@@ -20,7 +20,7 @@ public sealed record ResourceHistoryResult(int SchemaVersion, ResourceHistorySou
     string? TaskName, string? TaskIdentity, DateTimeOffset From, DateTimeOffset To,
     int SourceIntervalSeconds, double BucketSeconds, IReadOnlyList<ResourceHistoryPoint> Points,
     DateTimeOffset? RetainedFrom, DateTimeOffset? LatestRecordAt, bool Truncated, string? Warning,
-    string? RemoteHostId = null);
+    string? RemoteHostId = null, HistoryCoverage? Coverage = null);
 
 // Opt-in recent-resource schema; milliseconds describe the real Agent sampling target, not GUI polling.
 public sealed record RecentResourceHistoryResult(int SchemaVersion, ResourceHistorySource Source,

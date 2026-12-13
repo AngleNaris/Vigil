@@ -126,6 +126,11 @@ public sealed partial class StartupMutationAdapterTests
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)); workflow = await tracking.FirstWorkflow.Task.WaitAsync(TimeSpan.FromSeconds(5)); _ = Assert.Single(tracking.Workflows);
             var result = await console; Assert.Equal(6, result.Exit); Assert.False(workflow.IsCompleted);
             using var document = JsonDocument.Parse(result.Output); Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("data").ValueKind);
+            // The Agent starts its deadline after receiving the request. The console may time out first.
+            var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = tracking.FirstToken.Register(() => canceled.TrySetResult());
+            await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(workflow.IsCompleted);
             var busy = await new AgentStartupClient(server.Client).InspectOperationAsync(fixture.Receipt.OperationId); Assert.Equal("busy", busy.JournalState); Assert.Null(busy.Evidence);
         }
         finally
@@ -154,8 +159,15 @@ public sealed partial class StartupMutationAdapterTests
     {
         internal readonly System.Collections.Concurrent.ConcurrentQueue<Task<StartupOperationInspectionSnapshot>> Workflows = new();
         internal readonly TaskCompletionSource<Task<StartupOperationInspectionSnapshot>> FirstWorkflow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal CancellationToken FirstToken { get; private set; }
         public Task<StartupOperationInspectionSnapshot> ReadAsync(string operationId, CancellationToken token = default)
-        { var workflow = inner.ReadAsync(operationId, token); Workflows.Enqueue(workflow); FirstWorkflow.TrySetResult(workflow); return workflow; }
+        {
+            if (Workflows.IsEmpty) { FirstToken = token; }
+            var workflow = inner.ReadAsync(operationId, token);
+            Workflows.Enqueue(workflow);
+            FirstWorkflow.TrySetResult(workflow);
+            return workflow;
+        }
     }
 
     private static async Task<AgentResponse> SendDiagnosticRawMutationIdentity(HistoryStoreFixture store, string id)

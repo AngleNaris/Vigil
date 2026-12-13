@@ -157,8 +157,13 @@ public sealed class CliControlPlaneTests
         Assert.False(Assert.IsType<ApplicationSettingsPatch>(Assert.Single(transport.Calls).Payload).AutoRecoverFailedTasks);
     }
 
-    [Fact]
-    public async Task NamedHistoryUsesSharedTaskIdentityAndSelectedWindow()
+    [Theory]
+    [InlineData("24h", 24)]
+    [InlineData("7d", 168)]
+    [InlineData("15d", 360)]
+    [InlineData("360h", 360)]
+    [InlineData("30d", 720)]
+    public async Task NamedHistoryUsesSharedTaskIdentityAndSelectedWindow(string window, int hours)
     {
         using var root = new TempRoot();
         await File.WriteAllTextAsync(System.IO.Path.Combine(root.Path, "autorun.yaml"),
@@ -167,11 +172,11 @@ public sealed class CliControlPlaneTests
         var task = Assert.Single(configuration.Tasks);
         var transport = new FakeTransport { Data = new ConfigurationWorkspaceSnapshot(Revision, DateTimeOffset.UtcNow,
             configuration, new()) };
-        var result = await Invoke(new(_ => transport), root.Path, ["monitor", "history", "fixture", "--window", "7d"]);
+        var result = await Invoke(new(_ => transport), root.Path, ["monitor", "history", "fixture", "--window", window]);
         Assert.Equal(0, result.Exit); Assert.Equal(2, transport.Calls.Count);
         var query = Assert.IsType<MonitoringHistoryQuery>(transport.Calls[1].Payload);
         Assert.Equal(MonitoringTaskIdentity.For(task), query.TaskIdentity);
-        Assert.Equal(TimeSpan.FromDays(7), query.To - query.From);
+        Assert.Equal(TimeSpan.FromHours(hours), query.To - query.From);
     }
 
     [Fact]

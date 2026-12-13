@@ -10,6 +10,7 @@ internal sealed partial class AgentMonitor
     private TaskCompletionSource? _historyPending;
     private DateTimeOffset? _historyUnsafeSince, _lastResourceCapture;
     private long _historyUnsafeRevision, _clockEpoch, _healthScheduledEpoch = -1, _healthEvidenceTimestamp;
+    private readonly Dictionary<string, bool> _observedProcessLiveness = new(StringComparer.Ordinal);
     private CancellationToken _concurrentToken;
     private bool _concurrentRunning;
 
@@ -116,7 +117,7 @@ internal sealed partial class AgentMonitor
                 // External file changes can alter revision without going through the IPC mutation path.
                 if (_state.ConfigurationRevision is { } revision && revision != configuration.Revision)
                 {
-                    generation = ++_configurationGeneration; _healthGeneration = generation; _continuity.Clear();
+                    generation = ++_configurationGeneration; _healthGeneration = generation; _continuity.Clear(); _observedProcessLiveness.Clear();
                     _state = _state with { Tasks = _state.Tasks with { Available = false, Error = "configuration-changed" },
                         Processes = _state.Processes with { Available = false, Error = "configuration-changed" }, Runtime = [] };
                     MarkHistoryUnsafeLocked(attemptedAt);
@@ -259,10 +260,10 @@ internal sealed partial class AgentMonitor
                     : _state.Runtime.Select(row => row with { ProcessStartedAt = null, ProcessIdentity = null, ProcessUptimeSource = "process-source-unavailable" }).ToArray();
                 _state = _state with { Host = host, Processes = processes, Runtime = runtime };
                 _resources.Append(BuildResourceFrame(new(configuration, _state.Tasks, processes), host, at, _state.InstanceId, generation));
-                if (before.Processes is { Available: true, Data: { } prevList }
-                    && processes is { Available: true, Data: { } curList }
+                if (processes is { Available: true, Data: { } curList }
                     && configuration is not null
-                    && HasProcessLivenessChange(prevList, curList))
+                    && observedHealth.Available
+                    && UpdateObservedProcessLivenessLocked(curList))
                 {
                     _nextHealthAttemptAt = at;
                     processLivenessChanged = true;
@@ -273,25 +274,43 @@ internal sealed partial class AgentMonitor
         finally { _sampleGate.Release(); }
     }
 
-    private static bool HasProcessLivenessChange(IReadOnlyList<ManagedProcessSnapshot> previous, IReadOnlyList<ManagedProcessSnapshot> current)
+    private bool UpdateObservedProcessLivenessLocked(IReadOnlyList<ManagedProcessSnapshot> current)
     {
-        if (previous.Count == 0 && current.Count == 0) { return false; }
-        var prevMap = new Dictionary<string, bool>(StringComparer.Ordinal);
-        for (var i = 0; i < previous.Count; i++)
+        if (current.Count == 0)
         {
-            var item = previous[i];
-            prevMap[item.TaskIdentity ?? item.TaskName] = item.ProcessCount > 0;
+            if (_observedProcessLiveness.Count == 0) { return false; }
+            _observedProcessLiveness.Clear();
+            return true;
         }
-        var seen = 0;
+
+        var hadPrior = _observedProcessLiveness.Count > 0;
+        var changed = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < current.Count; i++)
         {
             var item = current[i];
+            if (!item.HealthObserved) { continue; }
             var key = item.TaskIdentity ?? item.TaskName;
-            if (!prevMap.TryGetValue(key, out var wasAlive)) { return true; }
-            if (wasAlive != (item.ProcessCount > 0)) { return true; }
-            seen++;
+            var alive = item.ProcessCount > 0;
+            seen.Add(key);
+            if (_observedProcessLiveness.TryGetValue(key, out var wasAlive))
+            {
+                if (wasAlive != alive) { changed = true; }
+            }
+            else if (hadPrior)
+            {
+                changed = true;
+            }
+            _observedProcessLiveness[key] = alive;
         }
-        return seen != prevMap.Count;
+
+        if (seen.Count == 0) { return false; }
+        foreach (var existingKey in _observedProcessLiveness.Keys.Where(key => !seen.Contains(key)).ToArray())
+        {
+            _observedProcessLiveness.Remove(existingKey);
+            changed = true;
+        }
+        return changed;
     }
 
     private void MarkHistoryUnsafeLocked(DateTimeOffset at)

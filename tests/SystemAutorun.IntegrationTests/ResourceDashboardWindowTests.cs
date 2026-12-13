@@ -64,7 +64,7 @@ public sealed class ResourceDashboardWindowTests
         Assert.Contains(charts.HostDiskPlot.SecondaryPoints!, point => point.Value is > 0);
         Assert.Contains(charts.HostNetworkPlot.SecondaryPoints!, point => point.Value is > 0);
         Assert.Null(charts.FindName("HostModeButton"));
-        foreach (var hours in new[] { 0, 24, 168, 720 })
+        foreach (var hours in new[] { 0, 24, 168, 360, 720 })
         {
             await Choose(charts.HostWindowButton, hours.ToString());
             Assert.Equal(hours != 0, model.DashboardHistoryMode);

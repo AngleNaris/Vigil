@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
@@ -181,22 +182,30 @@ public sealed class AgentClient
 
     private static async Task<string?> ReadResponseLineAsync(TextReader reader, CancellationToken cancellationToken)
     {
-        var buffer = new char[4096];
-        var line = new StringBuilder();
-        while (true)
+        const int chunkSize = 4096;
+        var buffer = ArrayPool<char>.Shared.Rent(chunkSize);
+        try
         {
-            var read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-            if (read == 0) { return line.Length == 0 ? null : line.ToString(); }
-            for (var index = 0; index < read; index++)
+            var line = new StringBuilder();
+            var end = 0;
+            while (true)
             {
-                if (buffer[index] == '\n') { return line.ToString().TrimEnd('\r'); }
-                line.Append(buffer[index]);
-                if (line.Length > AgentProtocol.MaximumResponseCharacters)
+                var read = await reader.ReadAsync(buffer.AsMemory(0, chunkSize), cancellationToken).ConfigureAwait(false);
+                if (read == 0) { return line.Length == 0 ? null : line.ToString(); }
+                var newline = buffer.AsSpan(0, read).IndexOf('\n');
+                var length = newline < 0 ? read : newline;
+                if (length > AgentProtocol.MaximumResponseCharacters - line.Length)
                 {
                     throw new IOException("Agent response exceeds the bounded response size.");
                 }
+                // CRLF can straddle reads. Trim before materializing a potentially multi-MiB string.
+                var content = buffer.AsSpan(0, length).TrimEnd('\r').Length;
+                if (content > 0) { end = line.Length + content; }
+                line.Append(buffer, 0, length);
+                if (newline >= 0) { return line.ToString(0, end); }
             }
         }
+        finally { ArrayPool<char>.Shared.Return(buffer, clearArray: true); }
     }
 
     private static void ValidateRequestSize(AgentRequest request) => ValidateRequestSize(JsonSerializer.Serialize(request, AgentProtocol.JsonOptions));

@@ -19,13 +19,44 @@ using SystemAutorun.Core.Services;
 
 namespace SystemAutorun.IntegrationTests;
 
+internal sealed record GuiResourceCapture(string? TaskName, string? TaskIdentity, ResourceHistorySource Source,
+    DateTimeOffset From, DateTimeOffset? LatestRecordAt, int IntervalMilliseconds, double BucketSeconds,
+    IReadOnlyList<ResourceHistoryPoint> Points);
+
 internal sealed record R121GuiObservation(int Pid, DateTime StartedUtc, string Image, long Hwnd, DateTimeOffset At,
     string Selected, string[] SelectedNames, bool Light, int AgentPid, string AgentInstanceId,
-    int[] SelectedProcessIds, ResourceHistoryResult Resource, PlotPoint[] Cpu, PlotPoint[] Memory, string WorkingSetText);
+    int[] SelectedProcessIds, GuiResourceCapture Resource, PlotPoint[] Cpu, PlotPoint[] Memory, string WorkingSetText);
 
 // Test-assembly process only: real App/MainWindow/VM/Agent adapters, no alternate production entry point.
 internal static class R121ResourceGuiHost
 {
+    // Observe the validated replies consumed by the UI, independent of the VM's private cache layout.
+    private sealed class CaptureClient(AgentClient client) : IDashboardMonitoringClient
+    {
+        private readonly DashboardMonitoringClient _reader = new(client);
+        public GuiResourceCapture? Last { get; private set; }
+        public ResourcePlotSeries? Plots { get; private set; }
+        public Task<AgentMonitoringSnapshot> ReadSnapshotAsync(CancellationToken token = default) => _reader.ReadSnapshotAsync(token);
+        public Task<MonitoringHistoryResult> ReadHistoryAsync(MonitoringHistoryQuery query, CancellationToken token = default)
+            => _reader.ReadHistoryAsync(query, token);
+        public async Task<ResourceHistoryResult> ReadResourceHistoryAsync(ResourceHistoryQuery query, CancellationToken token = default)
+        {
+            var result = await _reader.ReadResourceHistoryAsync(query, token);
+            Last = new(result.TaskName, result.TaskIdentity, result.Source, result.From, result.LatestRecordAt,
+                result.SourceIntervalSeconds * 1000, result.BucketSeconds, result.Points);
+            Plots = ResourcePlotSeries.From(result);
+            return result;
+        }
+        public async Task<RecentResourceHistoryResult> ReadRecentResourcesAsync(ResourceHistoryQuery query, CancellationToken token = default)
+        {
+            var result = await _reader.ReadRecentResourcesAsync(query, token);
+            Last = new(result.TaskName, result.TaskIdentity, result.Source, result.From, result.LatestRecordAt,
+                result.SourceIntervalMilliseconds, result.BucketSeconds, result.Points);
+            Plots = ResourcePlotSeries.From(result);
+            return result;
+        }
+    }
+
     internal static string Image(string root, string session)
     {
         _ = R121PolicyProcessFixture.RequireRoot(root);
@@ -61,8 +92,9 @@ internal static class R121ResourceGuiHost
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 var light = session.EndsWith("light", StringComparison.Ordinal);
                 ThemeService.Apply(light ? ThemePreference.Light : ThemePreference.Dark, persist: null);
+                var capture = new CaptureClient(client);
                 var model = new MainWindowViewModel(client, new NativeCacheStore(paths.GuiCachePath),
-                    new AgentConfigurationClient(client), paths, new NeverRemote()) { AutoRefresh = false };
+                    new AgentConfigurationClient(client), paths, new NeverRemote(), monitoring: capture) { AutoRefresh = false };
                 var main = new SystemAutorun.App.MainWindow(model, new AgentStartupClient(client), new StartupCacheStore(paths.StartupCachePath))
                 {
                     ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
@@ -138,13 +170,12 @@ internal static class R121ResourceGuiHost
                 async Task Observe(string phase)
                 {
                     await model.DashboardHistoryTask.WaitAsync(TimeSpan.FromSeconds(8));
-                    ResourceHistoryResult? resource = null;
+                    GuiResourceCapture? resource = null;
                     var deadline = Stopwatch.StartNew();
                     while (deadline.Elapsed < TimeSpan.FromSeconds(8))
                     {
                         await model.ResourceHistoryTask.WaitAsync(TimeSpan.FromSeconds(8)); await Idle(main);
-                        resource = typeof(MainWindowViewModel).GetField("_resourceHistory", BindingFlags.Instance | BindingFlags.NonPublic)!
-                            .GetValue(model) as ResourceHistoryResult;
+                        resource = capture.Last;
                         if (resource?.TaskName == model.SelectedTask!.Name
                             && resource.Source == (model.DashboardHistoryMode ? ResourceHistorySource.Durable : ResourceHistorySource.RecentSeconds)
                             && resource.Points.Any(point => point.MemoryBytes > 0)) { break; }
@@ -154,7 +185,7 @@ internal static class R121ResourceGuiHost
                     Assert.Equal(model.SelectedTask!.Name, resource.TaskName);
                     Assert.Equal(model.DashboardHistoryMode ? ResourceHistorySource.Durable : ResourceHistorySource.RecentSeconds, resource.Source);
                     Assert.Contains(resource.Points, point => point.MemoryBytes > 0);
-                    var expected = ResourcePlotSeries.From(resource);
+                    var expected = Assert.IsType<ResourcePlotSeries>(capture.Plots);
                     var actualCpu = Assert.IsAssignableFrom<IReadOnlyList<PlotPoint>>(main.ServiceCpuPlot.Points);
                     var actualMemory = Assert.IsAssignableFrom<IReadOnlyList<PlotPoint>>(main.ServiceMemoryPlot.Points);
                     Assert.Equal(expected.Cpu.ToArray(), actualCpu.ToArray());

@@ -314,6 +314,7 @@ public sealed class AlertSettingsAndLoggingTests
                 "WindowsStartupMenu_SubmenuOpened",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
 
+            main.SelfStartupProbe = (_, _) => false;
             main.BootTaskInstalledProbe = () => false;
             submenuMethod.Invoke(main, [main.WindowsStartupMenu, new RoutedEventArgs()]);
             Assert.Equal(Visibility.Visible, main.InstallBootMenuItem.Visibility);

@@ -242,10 +242,10 @@ public sealed class R130DashboardAndHistoryTests
             ColorStateAssist.SetReduceMotion(main, false);
             var serviceItems = main.HealthWindowButton.ContextMenu!.Items.OfType<MenuItem>().ToArray();
             var hostItems = main.MonitoringTabs.HostCharts.HostWindowButton.ContextMenu!.Items.OfType<MenuItem>().ToArray();
-            Assert.Equal(["实时", "最近1天", "最近1周", "最近1月"], serviceItems.Select(i => (string)i.Header));
-            Assert.Equal(["0", "24", "168", "720"], serviceItems.Select(i => (string)i.CommandParameter!));
-            Assert.Equal(["实时", "最近1天", "最近1周", "最近1月"], hostItems.Select(i => (string)i.Header));
-            Assert.Equal(["0", "24", "168", "720"], hostItems.Select(i => (string)i.CommandParameter!));
+            Assert.Equal(["实时", "最近1天", "最近1周", "最近15天", "最近1月"], serviceItems.Select(i => (string)i.Header));
+            Assert.Equal(["0", "24", "168", "360", "720"], serviceItems.Select(i => (string)i.CommandParameter!));
+            Assert.Equal(["实时", "最近1天", "最近1周", "最近15天", "最近1月"], hostItems.Select(i => (string)i.Header));
+            Assert.Equal(["0", "24", "168", "360", "720"], hostItems.Select(i => (string)i.CommandParameter!));
             main.HealthWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             main.HealthWindowButton.ContextMenu!.IsOpen = false;

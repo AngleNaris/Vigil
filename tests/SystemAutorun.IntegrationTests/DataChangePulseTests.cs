@@ -40,9 +40,13 @@ public sealed class DataChangePulseTests
             var early = Capture(plot, $"trend-{(light ? "light" : "dark")}-early");
             Assert.NotEmpty(RedPixels(early));
             Assert.Equal(1, plot.PulseGeometryBuilds);
-            await Task.Delay(200); Assert.InRange(plot.PulseLayer.Opacity, .02, .9); Assert.Equal(1, plot.PulseGeometryBuilds);
+            // Observe a real intermediate frame without assuming a fixed dispatcher latency after capture.
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (plot.PulseLayer.Opacity > .9 && elapsed.Elapsed < TimeSpan.FromSeconds(2)) { await Task.Delay(16); }
+            Assert.InRange(plot.PulseLayer.Opacity, .02, .9); Assert.Equal(1, plot.PulseGeometryBuilds);
             Capture(plot, $"trend-{(light ? "light" : "dark")}-middle");
-            await Task.Delay(500); Assert.False(plot.DataPulseActive); Assert.Empty(plot.PulseLayer.Children); Assert.Equal(0, DataChangePulse.ActiveClocks);
+            await Task.Delay(DataChangePulse.Length.TimeSpan + TimeSpan.FromMilliseconds(100));
+            Assert.False(plot.DataPulseActive); Assert.Empty(plot.PulseLayer.Children); Assert.Equal(0, DataChangePulse.ActiveClocks);
             Assert.Equal(1, plot.PulseGeometryBuilds); Assert.Same(rest, text.Foreground);
             var settled = Capture(plot, $"trend-{(light ? "light" : "dark")}-settled");
             Assert.NotEmpty(RedPixels(settled));

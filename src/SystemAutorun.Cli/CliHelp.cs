@@ -123,8 +123,8 @@ internal static class CliHelp
             "autorestart run" or "autorestart show" or "autorestart remove"
                 or "autorestart rule enable" or "autorestart rule disable" => " RULE_ID",
             "host status" => " [ID]",
-            "monitor history" => " (NAME [--window 24h|7d|30d] [--buckets 1..1000] | --file QUERY_JSON)",
-            "monitor resources" => " ([--task NAME | --host ID] [--source recent|durable] [--window 5m|15m|1h|6h|24h|7d|30d] [--buckets 1..1000] [--recent-v2] | --file QUERY_JSON)",
+            "monitor history" => " (NAME [--window 24h|7d|15d|360h|30d] [--buckets 1..1000] | --file QUERY_JSON)",
+            "monitor resources" => " ([--task NAME | --host ID] [--source recent|durable] [--window 5m|15m|1h|6h|24h|7d|15d|360h|30d] [--buckets 1..1000] [--recent-v2] | --file QUERY_JSON)",
             _ => route.NeedsName ? " NAME" : "",
         };
         var input = route.PayloadType is null ? "" : route.PayloadType == typeof(ConfigurationDocumentRequest) ? " --file YAML" : " --file JSON";
@@ -160,9 +160,9 @@ internal static class CliHelp
         "host remove" => "Removes the configured remote definition for ID, not a machine or its workloads.",
         "host status" => "Without ID reads the local host; ID selects a configured enabled remote. No ad-hoc host or command. Unavailable sources return exit 1/available=false/observedAt=null, not healthy zero values.",
         "monitor status" or "monitor watch" => "Options: --task NAME (exact case-insensitive name, not a wildcard). watch also accepts --interval 1..3600 (seconds), --count 1..10000 (snapshots). Agent/host/group availability stays global; empty filtered data does not prove health or existence. Reads existing samples; no workload action.",
-        "monitor history" => "Choose a task name or a complete JSON query, never both. Named options: --window 24h|7d|30d and --buckets 1..1000. Missing intervals stay unknown; observed availability is not an SLA.",
+        "monitor history" => "Choose a task name or a complete JSON query, never both. Named options: --window 24h|7d|15d|360h|30d and --buckets 1..1000. Missing intervals stay unknown; observed availability is not an SLA.",
         "monitor processes" => "Reads live managed process instances, PIDs, CPU, memory and thread counts via the running Agent.",
-        "monitor resources" => "Queries CPU/memory/disk/network resource history for the local host, a task (--task NAME), or a remote host (--host ID). Supports --source recent|durable, --window 5m|15m|1h|6h|24h|7d|30d, --buckets 1..1000, --recent-v2, or a raw --file QUERY_JSON.",
+        "monitor resources" => "Queries CPU/memory/disk/network resource history for the local host, a task (--task NAME), or a remote host (--host ID). Supports --source recent|durable, --window 5m|15m|1h|6h|24h|7d|15d|360h|30d, --buckets 1..1000, --recent-v2, or a raw --file QUERY_JSON.",
         "logs" => "Options: --task NAME OR --source ID; --level LEVEL; --since ISO_WITH_OFFSET; --tail 1..200; --from-start OR --cursor TOKEN; --follow [--interval 1..3600] [--count 1..10000]; --export NEW_LOCAL_FILE. Default source: control:agent. Export writes one bounded NDJSON page, never overwrites and cannot follow. Business files must be configured; WSL journal/Windows Event providers remain unavailable.",
         "logs sources" => "Lists available/configured log sources and their limitations; no implicit workload start.",
         "logs path" => "Queries the configured log directory via the Agent.",

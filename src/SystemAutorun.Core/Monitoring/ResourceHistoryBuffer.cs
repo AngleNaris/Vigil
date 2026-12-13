@@ -7,6 +7,7 @@ public sealed class ResourceHistoryBuffer
 {
     private readonly object _gate = new();
     private readonly Queue<(ResourceHistoryFrame Frame, long Bytes)> _frames = new();
+    private ResourceHistoryFrame[]? _snapshot;
     private readonly int _maximumFrames, _maximumRows;
     private readonly long _maximumBytes;
     private long _bytes, _epoch;
@@ -24,14 +25,19 @@ public sealed class ResourceHistoryBuffer
     {
         lock (_gate)
         {
+            _snapshot = null;
             if (_lastAt is { } previous && frame.At <= previous)
             {
                 _frames.Clear(); _bytes = 0; _rows = 0; _prunedThrough = null; _resetAt = frame.At; _epoch++;
             }
             _lastAt = frame.At;
             frame = frame with { Epoch = $"{frame.Epoch}:{_epoch}" };
-            var bytes = 256L + frame.Epoch.Length * 2L + frame.Tasks.Sum(row => 128L
-                + row.TaskName.Length * 2L + row.TaskIdentity.Length * 2L + (row.ProcessIdentity?.Length ?? 0) * 2L);
+            var bytes = 256L + frame.Epoch.Length * 2L;
+            for (var i = 0; i < frame.Tasks.Count; i++)
+            {
+                var row = frame.Tasks[i];
+                bytes += 128L + row.TaskName.Length * 2L + row.TaskIdentity.Length * 2L + (row.ProcessIdentity?.Length ?? 0) * 2L;
+            }
             if (bytes > _maximumBytes || frame.Tasks.Count > _maximumRows)
             {
                 // All-or-unknown, never silently take the first N enabled tasks.
@@ -73,11 +79,18 @@ public sealed class ResourceHistoryBuffer
         ResourceHistoryProjection.ValidateQuery(query, now);
         lock (_gate)
         {
-            var frames = _frames.Select(item => item.Frame).ToArray();
+            // All readers of this generation share one snapshot. Projection runs outside the lock.
+            if (_snapshot is null)
+            {
+                var frames = new ResourceHistoryFrame[_frames.Count];
+                var index = 0;
+                foreach (var item in _frames) { frames[index++] = item.Frame; }
+                _snapshot = frames;
+            }
             var truncated = _prunedThrough is { } pruned && query.From <= pruned || _resetAt is { } reset && query.From <= reset;
             var warning = _resetAt is { } clockAt && query.From <= clockAt ? "Resource clock changed; the recent ring was restarted." :
                 truncated ? "Resource memory capacity shortened retention or rejected an oversized capture; omitted time is unknown." : null;
-            return (frames, truncated, warning);
+            return (_snapshot, truncated, warning);
         }
     }
 }

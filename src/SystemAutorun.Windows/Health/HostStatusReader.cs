@@ -30,7 +30,7 @@ public sealed class HostStatusReader : IDisposable
             NetworkRateSample networkRate;
             try
             {
-                networks = ReadNetworks();
+                networks = HostCounters.ReadNetworks() ?? ReadNetworks();
                 networkRate = _networkRates.Observe(DateTimeOffset.UtcNow, networks);
             }
             catch (NetworkInformationException)
@@ -153,7 +153,8 @@ public sealed class HostStatusReader : IDisposable
 
     private static (int ProcessCount, int ThreadCount) ReadProcessCounts()
     {
-        if (NativeMethods.TryReadProcessCounts(out var nativeProcesses, out var nativeThreads))
+        if (HostCounters.TryReadCounts(out var nativeProcesses, out var nativeThreads)
+            || NativeMethods.TryReadProcessCounts(out nativeProcesses, out nativeThreads))
         {
             return (nativeProcesses, nativeThreads);
         }

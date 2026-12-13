@@ -292,7 +292,14 @@ public sealed partial class AgentProcessContractsTests
             start.ArgumentList.Add("--root");
             start.ArgumentList.Add(root);
             start.Environment["VIGIL_ROOT"] = root;
-            return Process.Start(start) ?? throw new InvalidOperationException("Owned Agent did not start.");
+            var process = Process.Start(start) ?? throw new InvalidOperationException("Owned Agent did not start.");
+            HistoryEvidence($"agent-start-{process.Id}.json", JsonSerializer.Serialize(new
+            {
+                process.Id, executable = Path.GetFullPath(executable), root, startedUtc = process.StartTime.ToUniversalTime(),
+                command = new[] { executable, "--root", root }, pipe = AgentProtocol.ForRoot(root).PipeName,
+                tcpPorts = Array.Empty<int>(), stop = "OwnedAgent shutdown RPC; exact Process tree fallback in DisposeAsync",
+            }, AgentProtocol.JsonOptions)).GetAwaiter().GetResult();
+            return process;
         }
 
         public async Task StartAsync()
@@ -346,6 +353,8 @@ public sealed partial class AgentProcessContractsTests
             _ = await Client.SendAsync<JsonElement>("shutdown", timeout: TimeSpan.FromSeconds(5), operationId: operationId);
             await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(0, _process.ExitCode);
+            await HistoryEvidence($"agent-stop-{_process.Id}.json", JsonSerializer.Serialize(new
+            { _process.Id, _process.ExitCode, exited = _process.HasExited }, AgentProtocol.JsonOptions));
             _process.Dispose();
             _process = null;
         }

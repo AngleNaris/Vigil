@@ -123,6 +123,18 @@ public sealed partial class CliMonitoringTextTests
     }
 
     [Fact]
+    public async Task HistoryPrintsActualRecordBoundsGapsAndSummaryResolutionWithTerminalSafeNotes()
+    {
+        var history = History() with { Coverage = new HistoryCoverage(At.AddDays(-15), At, true, true, true, 300,
+            "retention\u001b[31m\u202e", false) };
+        var text = await Text(history);
+        Assert.Contains($"record bounds: {At.AddDays(-15):O} .. {At:O}", text);
+        Assert.Contains("gaps: True | retention truncated: True | summarized: True | resolution: 300s", text);
+        Assert.Contains("exact within window: False", text);
+        Assert.DoesNotContain(text, value => value is '\u001b' or '\u202e');
+    }
+
+    [Fact]
     public async Task UnexpectedMonitoringShapesKeepRawMetadataInsteadOfInventingADuration()
     {
         using var json = JsonDocument.Parse("{\"schemaVersion\":1,\"runtime\":\"old-shape\",\"tasks\":null,\"processes\":null,\"returnedAt\":\"not-a-date\"}");

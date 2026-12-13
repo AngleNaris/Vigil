@@ -37,8 +37,42 @@ public static class ResourceHistoryProjection
     {
         if (!Guid.TryParseExact(agentInstanceId, "N", out _)) { throw new ArgumentException("Invalid Agent instance.", nameof(agentInstanceId)); }
         if (intervalMilliseconds is not (500 or 1000)) { throw new ArgumentOutOfRangeException(nameof(intervalMilliseconds)); }
-        var legacyShape = ProjectRecent(frames, query, now, truncated, warning);
-        var points = legacyShape.Points.ToArray();
+        ValidateQuery(query, now);
+        if (query.Source != ResourceHistorySource.RecentSeconds) { throw new ArgumentException("Expected recent resource source."); }
+        // The ring is in frame order, but task and remote capture clocks may differ.
+        // Use a stable sort only on inversion so the last duplicate still wins.
+        var points = frames.Select(frame => RecentPoint(frame, query)).ToArray();
+        for (var i = 1; i < points.Length; i++)
+        {
+            if (points[i].At >= points[i - 1].At) { continue; }
+            points = points.OrderBy(point => point.At).ToArray();
+            break;
+        }
+        DateTimeOffset? retained = null, latest = null;
+        var count = 0;
+        for (var i = 0; i < points.Length; i++)
+        {
+            var point = points[i];
+            if (point.At > query.To) { break; }
+            if (i + 1 < points.Length && points[i + 1].At == point.At) { continue; }
+            if (Known(point))
+            {
+                retained ??= point.At;
+                latest = point.At;
+            }
+            else if (point.SampleCount != 0)
+            {
+                point = point with { ContinuityId = null, SampleCount = 0, BreakBefore = true };
+            }
+            if (point.At >= query.From) { points[count++] = point; }
+        }
+        if (count > query.BucketCount)
+        {
+            truncated = true;
+            warning ??= "Resource response point limit reached; older samples were omitted.";
+            points = points[(count - query.BucketCount)..count];
+        }
+        else if (count != points.Length) { Array.Resize(ref points, count); }
         var maximumContinuousGap = query.RemoteHostId is not null
             ? TimeSpan.FromSeconds(15)
             : TimeSpan.FromMilliseconds(intervalMilliseconds * 1.5);
@@ -49,9 +83,9 @@ public static class ResourceHistoryProjection
                 || points[index].ContinuityId is null)
             { points[index] = points[index] with { BreakBefore = true }; }
         }
-        return new(2, legacyShape.Source, legacyShape.TaskName, legacyShape.TaskIdentity, legacyShape.From, legacyShape.To,
-            intervalMilliseconds, intervalMilliseconds / 1000d, points, legacyShape.RetainedFrom, legacyShape.LatestRecordAt,
-            legacyShape.Truncated, legacyShape.Warning, agentInstanceId, legacyShape.RemoteHostId);
+        return new(2, query.Source, query.TaskName, query.TaskIdentity, query.From, query.To,
+            intervalMilliseconds, intervalMilliseconds / 1000d, points, retained, latest,
+            truncated, warning, agentInstanceId, query.RemoteHostId);
     }
 
     // Old clients accept only a one-second raw view. Select real captures, not averages; any
@@ -100,8 +134,14 @@ public static class ResourceHistoryProjection
     {
         if (query.TaskName is null)
         { return HostPoint(frame.HostCapturedAt ?? frame.At, frame.Epoch, frame.Host); }
-        var task = frame.Tasks.FirstOrDefault(row => row.TaskIdentity == query.TaskIdentity
-            && string.Equals(row.TaskName, query.TaskName, StringComparison.OrdinalIgnoreCase));
+        ResourceTaskSample? task = null;
+        for (var i = 0; i < frame.Tasks.Count; i++)
+        {
+            var row = frame.Tasks[i];
+            if (row.TaskIdentity != query.TaskIdentity || !string.Equals(row.TaskName, query.TaskName, StringComparison.OrdinalIgnoreCase)) { continue; }
+            task = row;
+            break;
+        }
         return task is null ? Empty(frame.At) : new(task.CapturedAt,
             task.ProcessIdentity is { } identity ? $"{frame.Epoch}:{identity}" : null,
             Cpu(task.CpuPercent), Nonnegative(task.WorkingSetBytes),
@@ -193,8 +233,15 @@ public static class ResourceHistoryProjection
             }
             output = result;
         }
+        var captured = selected.Where(Known).ToArray();
+        var gaps = truncated || captured.Length == 0 || selected.Any(point => !Known(point))
+            || captured[0].At - query.From > TimeSpan.FromSeconds(cadence)
+            || query.To - captured[^1].At > TimeSpan.FromSeconds(cadence)
+            || captured.Zip(captured.Skip(1)).Any(pair => pair.Second.At - pair.First.At > TimeSpan.FromSeconds(cadence * 1.5));
         return new(1, query.Source, query.TaskName, query.TaskIdentity, query.From, query.To, cadence, bucketSeconds,
-            output, known.FirstOrDefault()?.At, known.LastOrDefault()?.At, truncated, warning, query.RemoteHostId);
+            output, known.FirstOrDefault()?.At, known.LastOrDefault()?.At, truncated, warning, query.RemoteHostId,
+            new HistoryCoverage(captured.FirstOrDefault()?.At, captured.LastOrDefault()?.At, gaps, false, false, cadence,
+                warning ?? (gaps ? "Requested window contains missing or unknown resource captures." : null)));
     }
 
     private static bool PartialGap(ResourceHistoryPoint[] points, Func<ResourceHistoryPoint, double?> selector) =>

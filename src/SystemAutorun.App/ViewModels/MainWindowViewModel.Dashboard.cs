@@ -20,11 +20,13 @@ public partial class MainWindowViewModel
     public bool IsRealtimeWindow => DashboardWindowHours == 0;
     public bool IsOneDayWindow => DashboardWindowHours == 24;
     public bool IsOneWeekWindow => DashboardWindowHours == 168;
+    public bool IsFifteenDaysWindow => DashboardWindowHours == 360;
     public bool IsOneMonthWindow => DashboardWindowHours == 720;
     public TimeSpan DashboardHealthDuration => DashboardWindowHours switch
     {
         24 => TimeSpan.FromHours(24),
         168 => TimeSpan.FromHours(168),
+        360 => TimeSpan.FromHours(360),
         720 => TimeSpan.FromHours(720),
         _ => TimeSpan.FromMinutes(5),
     };
@@ -78,7 +80,7 @@ public partial class MainWindowViewModel
         : RuntimeFor(SelectedTask)?.ConsecutiveHealthySince is not null
             ? "显示连续被动健康观测时长，不是服务自身 uptime；断采、失败或已知重启会重置。未借用宿主进程启动时间。"
             : "尚无可验证的服务启动身份；不会用宿主进程或首次健康观测代替服务自身 uptime。";
-    public string DashboardWindowLabel => DashboardWindowHours switch { 24 => "1 天", 168 => "1 周", 720 => "1 月", _ => "5 分钟" };
+    public string DashboardWindowLabel => DashboardWindowHours switch { 24 => "1 天", 168 => "1 周", 360 => "15 天", 720 => "1 月", _ => "5 分钟" };
     public string DashboardSampleClock => _tasksAvailable && _monitoringSnapshot?.Tasks.ObservedAt is { } observed
         ? observed.ToLocalTime().ToString("HH:mm:ss") : "--:--:--";
     public string DashboardRefreshLabel => AutoRefresh ? _autoRefreshMilliseconds switch { 500 => "0.5s", 5000 => "5s", 10000 => "10s", _ => "1s" } : "暂停刷新";
@@ -197,7 +199,7 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private void SelectDashboardWindow(string? hours)
     {
-        if (int.TryParse(hours, out var value) && value is 0 or 24 or 168 or 720) { DashboardWindowHours = value; }
+        if (int.TryParse(hours, out var value) && value is 0 or 24 or 168 or 360 or 720) { DashboardWindowHours = value; }
     }
 
     [RelayCommand]
@@ -214,10 +216,13 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsRealtimeWindow));
         OnPropertyChanged(nameof(IsOneDayWindow));
         OnPropertyChanged(nameof(IsOneWeekWindow));
+        OnPropertyChanged(nameof(IsFifteenDaysWindow));
         OnPropertyChanged(nameof(IsOneMonthWindow));
         OnPropertyChanged(nameof(DashboardHealthDuration));
         OnPropertyChanged(nameof(DashboardHealthWindowLabel));
         OnPropertyChanged(nameof(DashboardWindowLabel));
+        OnPropertyChanged(nameof(DashboardHistoryNotice));
+        OnPropertyChanged(nameof(HasHistoryCoverageWarning));
         TickDashboard(); NotifyResourceTrends(); _ = QueueDashboardHistoryAsync();
     }
 
@@ -247,7 +252,7 @@ public partial class MainWindowViewModel
         nameof(DashboardCpuText), nameof(DashboardCpuMetaText), nameof(DashboardWorkingSetText), nameof(DashboardMemoryPercentText), nameof(DashboardMemoryMetaLabel), nameof(DashboardResourceCpuText),
         nameof(DashboardDiskReadText), nameof(DashboardDiskWriteText), nameof(DashboardReceiveText), nameof(DashboardSendText),
         nameof(DashboardSourceText), nameof(DashboardUptimeHelp), nameof(DashboardWindowLabel),
-        nameof(DashboardHistoryHelp), nameof(DashboardHistoryNotice), nameof(DashboardSampleClock), nameof(DashboardRefreshLabel),
+        nameof(DashboardHistoryHelp), nameof(DashboardHistoryNotice), nameof(HasHistoryCoverageWarning), nameof(DashboardSampleClock), nameof(DashboardRefreshLabel),
         nameof(HostResourceCpuText), nameof(HostMemoryUsedText), nameof(HostDiskReadText), nameof(HostDiskWriteText), nameof(HostReceiveText), nameof(HostSendText),
     ];
 }

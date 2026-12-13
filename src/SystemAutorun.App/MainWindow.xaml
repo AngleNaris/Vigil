@@ -140,6 +140,8 @@
                                     <Separator />
                                     <MenuItem x:Name="WindowsStartupMenu" Header="Windows 启动" SubmenuOpened="WindowsStartupMenu_SubmenuOpened">
                                         <MenuItem Header="启动项管理" Command="{Binding OpenStartupManagerCommand}" />
+                                        <MenuItem Header="工具登录启动…" Click="OpenSelfStartup_Click"
+                                                  ToolTip="检查登录启动状态，预览或核对变更结果" />
                                         <MenuItem x:Name="SelfStartupMenuItem" Header="登录自动启动" IsCheckable="True" Click="SelfStartup_Click"
                                                   ToolTip="登录 Windows 时自动启动并最小化到系统托盘" />
                                         <Separator />
@@ -294,12 +296,13 @@
                                 <TextBlock x:Name="ServiceTitle" Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center" FontSize="15" Text="{Binding DashboardTitle}" TextTrimming="CharacterEllipsis" ToolTip="{Binding DashboardTitle}" />
                                 <StackPanel Grid.Column="2" Margin="0,0,8,0" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Border x:Name="HealthWindowControl" Height="32" Style="{StaticResource InteractiveFrameBorderStyle}" BorderThickness="1">
-                                        <Button x:Name="HealthWindowButton" Style="{StaticResource DashboardHeaderChoice}" Click="MoreMenu_Click" ToolTip="切换实时（最近5分钟）或最近1天、1周、1月历史" AutomationProperties.Name="健康时间段">
+                                        <Button x:Name="HealthWindowButton" Style="{StaticResource DashboardHeaderChoice}" Click="MoreMenu_Click" ToolTip="切换实时（最近5分钟）或最近1天、1周、15天、1月历史" AutomationProperties.Name="健康时间段">
                                             <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding DashboardHealthWindowLabel}" VerticalAlignment="Center" Margin="0,-1,0,1" /><controls:LineIcon Kind="Down" Width="11" Height="11" Margin="6,0,0,0" VerticalAlignment="Center" /></StackPanel>
                                             <Button.ContextMenu><ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                                 <MenuItem Header="实时" IsCheckable="True" IsChecked="{Binding IsRealtimeWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="0" />
                                                 <MenuItem Header="最近1天" IsCheckable="True" IsChecked="{Binding IsOneDayWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="24" />
                                                 <MenuItem Header="最近1周" IsCheckable="True" IsChecked="{Binding IsOneWeekWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="168" />
+                                                <MenuItem Header="最近15天" IsCheckable="True" IsChecked="{Binding IsFifteenDaysWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="360" />
                                                 <MenuItem Header="最近1月" IsCheckable="True" IsChecked="{Binding IsOneMonthWindow, Mode=OneWay}" Command="{Binding SelectDashboardWindowCommand}" CommandParameter="720" />
                                             </ContextMenu></Button.ContextMenu>
                                         </Button>
@@ -330,19 +333,31 @@
                         </Border>
                         <Grid Grid.Row="1" Margin="6,10,6,10" services:LineMotion.Region="1">
                             <Grid.RowDefinitions><RowDefinition Height="32" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <controls:LineIcon Kind="Activity" Width="18" Height="18" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" />
-                                <TextBlock Margin="20,0,0,0" Text="可用率" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" />
-                                <TextBlock x:Name="ServiceAvailabilityText" Margin="8,0,0,0" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Text="{Binding DashboardAvailabilityText}" services:DataChangePulse.Value="{Binding DashboardAvailabilityText}" AutomationProperties.Name="可用率" />
-                                <controls:PlotLegendHelp Margin="5,0,0,0" VerticalAlignment="Center" Legend="Health" AccessibleName="服务健康图例" />
-                                <TextBlock Margin="6,0,0,0" MaxWidth="160" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" Text="{Binding DashboardHistoryNotice}" TextTrimming="CharacterEllipsis" ToolTip="{Binding DashboardHistoryHelp}">
-                                    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger></Style.Triggers></Style></TextBlock.Style>
-                                </TextBlock>
-                            </StackPanel>
-                            <StackPanel x:Name="ServiceUptime" Height="32" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{Binding DashboardUptimeHelp}" services:LineMotion.Stage="Readout" AutomationProperties.Name="运行时间">
-                                <controls:LineIcon Kind="Clock" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" />
-                                <TextBlock x:Name="ServiceUptimeText" Margin="8,0,0,0" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Text="{Binding DashboardSelectedUptime}" />
-                            </StackPanel>
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <controls:LineIcon Kind="Activity" Width="18" Height="18" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" />
+                                        <TextBlock Margin="20,0,0,0" Text="可用率" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" />
+                                        <TextBlock x:Name="ServiceAvailabilityText" Margin="8,0,0,0" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Text="{Binding DashboardAvailabilityText}" services:DataChangePulse.Value="{Binding DashboardAvailabilityText}" AutomationProperties.Name="可用率" />
+                                        <controls:PlotLegendHelp Margin="5,0,0,0" VerticalAlignment="Center" Legend="Health" AccessibleName="服务健康图例" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="ServiceHistoryNoticeText" Grid.Column="1" Margin="10,0,12,0" FontSize="12" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Text="{Binding DashboardHistoryNotice}" TextTrimming="CharacterEllipsis" ToolTip="{Binding DashboardHistoryHelp}">
+                                        <TextBlock.Style><Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource Semantic.Brush.TextHint}" />
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                                                <DataTrigger Binding="{Binding HasHistoryCoverageWarning}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Semantic.Brush.StatusWarning}" /></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style></TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                                <StackPanel x:Name="ServiceUptime" Grid.Column="1" Height="32" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{Binding DashboardUptimeHelp}" services:LineMotion.Stage="Readout" AutomationProperties.Name="运行时间">
+                                    <controls:LineIcon Kind="Clock" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource Semantic.Brush.TextHint}" />
+                                    <TextBlock x:Name="ServiceUptimeText" Margin="8,0,0,0" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Text="{Binding DashboardSelectedUptime}" />
+                                </StackPanel>
+                            </Grid>
                             <Border Grid.Row="1" Margin="0,8,0,0" Padding="6,8,6,0" Style="{StaticResource InteractiveFrameBorderStyle}" BorderThickness="1">
                                 <controls:DashboardPlot x:Name="ServiceHealthPlot" Mode="Health" WindowHours="{Binding DashboardWindowHours}" EndAt="{Binding DashboardHistoryEnd}" Intervals="{Binding DashboardHealthHistory}" DataAt="{Binding DashboardHealthDataAt}" IsLoading="{Binding IsHistoryLoading}" ScaleKey="{Binding DashboardResourceScaleKey}"
                                                         AutomationProperties.Name="服务健康时间带" AutomationProperties.HelpText="{Binding DashboardHistoryHelp}" />

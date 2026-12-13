@@ -53,7 +53,7 @@ public sealed partial class DashboardMonitoringTests
         Assert.Equal(0, model.DashboardWindowHours); Assert.False(model.DashboardHistoryMode);
         Assert.Equal(TimeSpan.FromMinutes(5), model.DashboardResourceDuration); Assert.Equal("最近5分钟", model.DashboardResourceCaption);
         Assert.Equal(ResourceHistorySource.RecentSeconds, adapter.ResourceQueries[^1].Source);
-        foreach (var hours in new[] { 24, 168, 720 })
+        foreach (var hours in new[] { 24, 168, 360, 720 })
         {
             model.SelectDashboardWindowCommand.Execute(hours.ToString()); await model.ResourceHistoryTask;
             Assert.True(model.DashboardHistoryMode); Assert.Equal(TimeSpan.FromHours(hours), model.DashboardResourceDuration);

@@ -615,6 +615,7 @@ public partial class MainWindow : Window, IDialogScrimHost
         }
     }
 
+    internal Func<string, string, bool> SelfStartupProbe { get; set; } = UserStartupRegistration.IsEnabled;
     internal Func<bool> BootTaskInstalledProbe { get; set; } = IsBootTaskInstalledCore;
 
     private static bool IsBootTaskInstalledCore()
@@ -660,7 +661,7 @@ public partial class MainWindow : Window, IDialogScrimHost
         try
         {
             var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_viewModel.RootDirectory));
-            var registered = UserStartupRegistration.IsEnabled(executable, root);
+            var registered = SelfStartupProbe(executable, root);
             _viewModel.IsSelfStartupEnabled = registered;
             return registered;
         }
@@ -670,6 +671,9 @@ public partial class MainWindow : Window, IDialogScrimHost
             return _viewModel.IsSelfStartupEnabled;
         }
     }
+
+    private void OpenSelfStartup_Click(object sender, RoutedEventArgs e) =>
+        App.CurrentApp.OpenSelfStartup(this, SettingsButton);
 
     private void SelfStartup_Click(object sender, RoutedEventArgs e)
     {

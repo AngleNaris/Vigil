@@ -36,7 +36,7 @@ public sealed class ServiceSearchLayoutTests
                 main.Width = width; main.Height = height;
                 await Task.Delay(300); await Settle(main);
                 var filter = FindButton("筛选服务");
-                var refresh = FindButton("刷新服务");
+                var refresh = FindButton("刷新");
                 var settings = FindButton("设置与工具");
                 var close = FindButton("收起到托盘");
                 var search = Ancestors(main.SearchBox).OfType<Border>().First();
@@ -96,7 +96,7 @@ public sealed class ServiceSearchLayoutTests
                 Assert.Equal(services, main.SearchSurface.IsVisible);
                 var filter = Assert.Single(Descendants(main).OfType<Button>(), item => AutomationProperties.GetName(item) == "筛选服务");
                 Assert.Equal(services, filter.IsVisible);
-                Assert.True(FindButton("刷新服务").IsVisible);
+                Assert.True(FindButton("刷新").IsVisible);
                 Assert.True(FindButton("设置与工具").IsVisible);
             }
 

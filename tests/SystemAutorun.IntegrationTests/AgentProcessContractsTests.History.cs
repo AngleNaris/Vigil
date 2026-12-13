@@ -40,7 +40,7 @@ public sealed partial class AgentProcessContractsTests
         Assert.False(File.Exists(Path.Combine(directory, "writer.lock")));
         var archive = HistoryStamps(directory); Assert.NotEmpty(archive);
         var queries = new Dictionary<int, MonitoringHistoryQuery>();
-        foreach (var hours in new[] { 24, 168, 720 })
+        foreach (var hours in new[] { 24, 168, 360, 720 })
         {
             var query = new MonitoringHistoryQuery(name, identity, to.AddHours(-hours), to, 120);
             queries.Add(hours, query);
@@ -198,6 +198,8 @@ public sealed partial class AgentProcessContractsTests
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = root };
         foreach (var arg in arguments.Concat(["--root", root, "--timeout", "5", "--non-interactive"])) { start.ArgumentList.Add(arg); }
         using var process = Process.Start(start)!;
+        await HistoryEvidence($"cli-start-{process.Id}.json", JsonSerializer.Serialize(new
+        { process.Id, executable, root, startedUtc = process.StartTime.ToUniversalTime(), command = start.ArgumentList.ToArray(), tcpPorts = Array.Empty<int>(), stop = "Await normal exit; exact Process tree fallback in finally" }, AgentProtocol.JsonOptions));
         try
         {
             var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync(); process.StandardInput.Close();
@@ -207,7 +209,12 @@ public sealed partial class AgentProcessContractsTests
             Assert.Null(doc.RootElement.GetProperty("operationId").GetString());
             return text;
         }
-        finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); } }
+        finally
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+            await HistoryEvidence($"cli-stop-{process.Id}.json", JsonSerializer.Serialize(new
+            { process.Id, process.ExitCode, exited = process.HasExited }, AgentProtocol.JsonOptions));
+        }
     }
     private static Task HistoryEvidence(string name, string text)
     {

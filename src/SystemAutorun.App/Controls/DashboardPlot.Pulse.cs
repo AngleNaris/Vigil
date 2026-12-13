@@ -142,7 +142,10 @@ public sealed partial class DashboardPlot
         else if (property == PointsProperty || property == SecondaryPointsProperty || property == IntervalsProperty
             || property == EndAtProperty || property == DataAtProperty)
         {
-            InvalidatePlotCaches();
+            // A new observation can replace samples in place. Scale, labels and brushes have
+            // their own keys and do not need rebuilding on every clock tick.
+            if (Mode == "Health") { _cachedHealthCells = null; }
+            else { _trendDataPrepared = false; }
             if (_awaitingSeriesDraw)
             {
                 TryStartPendingSweep();

@@ -11,13 +11,32 @@ internal static class DataChangeRegions
         var changed = new bool[current.Count];
         var last = before.LastOrDefault(point => Known(point.Value));
         if (last is null) { return changed; } // First valid load is a baseline, not an update.
-        var old = new Dictionary<(DateTimeOffset, DateTimeOffset?, DateTimeOffset?), PlotPoint>();
-        foreach (var point in before) { old[(point.At, point.From, point.To)] = point; }
+        // Visible samples are sorted. Merge the two windows without a per-tick identity map.
+        // Keep last-write-wins for duplicate timestamps or callers passing unordered data.
+        Dictionary<(DateTimeOffset, DateTimeOffset?, DateTimeOffset?), PlotPoint>? old = null;
+        if (!StrictlyOrdered(before) || !StrictlyOrdered(current))
+        {
+            old = new(before.Count);
+            foreach (var point in before) { old[(point.At, point.From, point.To)] = point; }
+        }
+        var cursor = 0;
+        PlotPoint? neighbor = null;
         for (var index = 0; index < current.Count; index++)
         {
             var point = current[index];
             if (!Known(point.Value)) { continue; }
-            if (old.TryGetValue((point.At, point.From, point.To), out var previous))
+            PlotPoint? previous = null;
+            if (old is null)
+            {
+                while (cursor < before.Count && before[cursor].At <= point.At)
+                {
+                    var prior = before[cursor++];
+                    if (Known(prior.Value)) { neighbor = prior; }
+                    if (prior.At == point.At && prior.From == point.From && prior.To == point.To) { previous = prior; }
+                }
+            }
+            else { old.TryGetValue((point.At, point.From, point.To), out previous); }
+            if (previous is not null)
             { changed[index] = point.Value != previous.Value; continue; }
             if (point.From is { } from && point.To is { } to)
             {
@@ -30,11 +49,25 @@ internal static class DataChangeRegions
             { changed[index] = point.Value != last.Value; }
             else if (before.Count > 0 && point.At >= before[0].At)
             {
-                var neighbor = before.LastOrDefault(row => row.At <= point.At && Known(row.Value));
+                if (old is not null)
+                {
+                    neighbor = null;
+                    for (var i = before.Count - 1; i >= 0; i--)
+                    {
+                        if (before[i].At <= point.At && Known(before[i].Value)) { neighbor = before[i]; break; }
+                    }
+                }
                 changed[index] = neighbor is not null && neighbor.Value != point.Value;
             }
         }
         return changed;
+    }
+
+    private static bool StrictlyOrdered(IReadOnlyList<PlotPoint> points)
+    {
+        for (var i = 1; i < points.Count; i++)
+        { if (points[i].At <= points[i - 1].At) { return false; } }
+        return true;
     }
 
     internal static IReadOnlyList<HealthInterval> Health(IReadOnlyList<HealthInterval> before, IReadOnlyList<HealthInterval> current,

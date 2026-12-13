@@ -655,7 +655,7 @@ public sealed class MonitoringWindowTests
             var names = order.Select(element => AutomationProperties.GetName((DependencyObject)element)).ToArray();
             Console.WriteLine("TAB " + string.Join(" > ", names));
             Assert.All(order, element => Assert.True(((UIElement)element).IsVisible));
-            Assert.Equal(["服务", "主机", "异常日志", "刷新服务", "设置与工具", "最小化", "最大化或还原", "收起到托盘"], names.Take(8));
+            Assert.Equal(["服务", "自动化", "主机", "异常日志", "刷新", "设置与工具", "最小化", "最大化或还原", "收起到托盘"], names.Take(9));
             int Index(string name) => Array.IndexOf(names, name);
             Assert.True(Index("添加服务器") > Index("收起到托盘"), string.Join(" > ", names));
             Assert.True(Index(model.Hosts[0].Name) > Index("添加服务器"), string.Join(" > ", names));

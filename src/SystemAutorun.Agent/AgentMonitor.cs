@@ -91,6 +91,7 @@ internal sealed partial class AgentMonitor : IDisposable
         {
             _configurationGeneration++;
             _healthConfiguration = null;
+            _observedProcessLiveness.Clear();
             MarkHistoryUnsafeLocked(_clock.GetUtcNow());
             _state = _state with
             {

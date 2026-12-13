@@ -76,10 +76,17 @@ public static class MonitoringHistoryProjection
         var retainedFrom = spans.FirstOrDefault(span => span.Sample.Health is ObservationHealth.Healthy or ObservationHealth.Fault
             || span.Sample.CpuPercent is { } cpu && double.IsFinite(cpu) && cpu is >= 0 and <= 100
             || span.Sample.WorkingSetBytes is >= 0)?.From;
+        var actual = bounded.Take(MaximumInputFrames).Where(frame => frame.SchemaVersion == 1
+            && frame.ObservedAt >= query.From && frame.ObservedAt <= query.To
+            && (frame.Tasks ?? []).Any(task => task is not null && task.TaskName.Equals(query.TaskName, StringComparison.OrdinalIgnoreCase)
+                && task.TaskIdentity == query.TaskIdentity)).Select(frame => (DateTimeOffset?)frame.ObservedAt).ToArray();
+        var gaps = total.UnknownSeconds > 0.001 || truncated;
         return new MonitoringHistoryResult(1, query.TaskName, query.TaskIdentity, query.From, query.To,
             samples.Length > 0 ? samples[^1].At : null, retainedFrom,
             total.HealthySeconds, total.FaultSeconds, total.UnknownSeconds, total.AvailabilityPercent,
-            total.CoveragePercent, intervals, buckets, truncated, warning);
+            total.CoveragePercent, intervals, buckets, truncated, warning,
+            new HistoryCoverage(actual.Min(), actual.Max(), gaps, false, false, 10,
+                warning ?? (gaps ? "Requested window contains unknown or unrecorded time." : null)));
     }
 
     internal static void ValidateQuery(MonitoringHistoryQuery query, DateTimeOffset now)
